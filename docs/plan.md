@@ -78,6 +78,8 @@ Keep hand-authored interiors and entrances separate from generated footprints so
 - [ ] 62 Alene Lane interior: attic stairs and rooms are in. Basement and garage stay blocked on the grading and terrain-hole work above. Correct the ground-floor and second-floor room layout against the owner's description.
 
 ### Vehicles (stage 1, local)
+- The silver 2019 Q5 replaces the sports car in the driveway at 62 Alene Lane. The template chassis and physics asset still drive the vehicle. The model, wheel positions, camera, lamps and tuning are specific to the SUV. See [Blender vehicle sources](../blender/vehicles/q5/README.md).
+- Checked in a standalone headless drive on AleneTown. Still to check with two players and in both camera views. Match trim and wheels against reference photos and refine the collision hull and cabin.
 - Done: `AGoffCar` (Chaos Vehicles, Epic's off-road car copied from the Vehicle template to `Content/Vehicles/OffroadCar`). Right click near it to enter; WASD, Space handbrake, H lights, F or right click to exit. Parked on Alene Lane by the 62 mailbox.
 - Open: handling and wheel tuning (values are first guesses), horn and engine sound, hitting and breaking props, damage, multiplayer prediction (needs Chaos physics prediction settings and a two-player test), a period-correct car model.
 - Open (vehicles): a visible driver. Needs a sitting animation retargeted to the project's mannequin skeleton (same editor-side retargeting step as the crouch pose), then show the driver in the seat and hide the walking body. Not started.
