@@ -1,0 +1,297 @@
+#include "ColonialHouse.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "EngineUtils.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Math/RotationMatrix.h"
+#include "Net/UnrealNetwork.h"
+
+namespace
+{
+    struct FLook
+    {
+        const TCHAR* Address;
+        double X, Y, Yaw, W, D;
+        int32 Wing;   // -1 left, 1 right, seen from the road
+        const TCHAR *Siding, *Shutters, *Door, *Roof, *Garage, *Features;
+    };
+    const FLook Looks[] = {
+#include "Colonials.inc"
+    };
+}
+
+AColonialHouse::AColonialHouse()
+{
+    RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Origin"));
+    bReplicates = true;
+    bAlwaysRelevant = true;
+    SetReplicateMovement(false);   // every machine lands the house on the ground itself
+    static ConstructorHelpers::FObjectFinder<UStaticMesh> Shape(TEXT("/Engine/BasicShapes/Cube.Cube"));
+    static ConstructorHelpers::FObjectFinder<UMaterialInterface> Paint(TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+    static ConstructorHelpers::FObjectFinder<UMaterialInterface> Pane(TEXT("/Game/OpenGoffstown/Environment/Buildings/M_WindowGlass.M_WindowGlass"));
+    Cube = Shape.Object;
+    Surface = Paint.Object;
+    Glass = Pane.Object;
+}
+
+void AColonialHouse::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+    Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+    DOREPLIFETIME(AColonialHouse,Index);
+}
+
+bool AColonialHouse::Frame(const TCHAR* Address,FVector2D& Center,double& Yaw,double& Width,double& Depth)
+{
+    for (const FLook& L : Looks)
+        if (L.Address && FCString::Strcmp(L.Address,Address) == 0)
+        {
+            Center = FVector2D(L.X,L.Y); Yaw = L.Yaw; Width = L.W; Depth = L.D;
+            return true;
+        }
+    return false;
+}
+
+void AColonialHouse::SpawnAll(UWorld* World)
+{
+    for (int32 I=0;I<UE_ARRAY_COUNT(Looks);++I)
+    {
+        const FTransform Place(FRotator(0,Looks[I].Yaw,0),FVector(Looks[I].X,Looks[I].Y,0));
+        if (auto* House = World->SpawnActorDeferred<AColonialHouse>(AColonialHouse::StaticClass(),Place))
+        {
+            House->Index = I;
+            House->FinishSpawning(Place);
+        }
+    }
+}
+
+void AColonialHouse::BeginPlay()
+{
+    Super::BeginPlay();
+    if (!Looks[0].Address || Index < 0 || Index >= UE_ARRAY_COUNT(Looks)) return;
+    Build();
+}
+
+void AColonialHouse::Build()
+{
+    const FLook& L = Looks[Index];
+    const FString Features = L.Features;
+    const bool bPorch = Features.Contains(TEXT("porch")), bBay = Features.Contains(TEXT("bay")),
+               bDormers = Features.Contains(TEXT("dormers")), bPediment = Features.Contains(TEXT("pediment"));
+
+    // The plain shell this house replaces: the municipal mesh whose center sits on the footprint.
+    for (TActorIterator<AActor> It(GetWorld());It;++It)
+    {
+        auto* Root = It->GetRootComponent();
+        if (!Root || Root->GetFName() != TEXT("MunicipalMesh")) continue;
+        FVector Center, Extent;
+        It->GetActorBounds(false,Center,Extent);
+        if (FVector2D::Distance(FVector2D(Center),FVector2D(L.X,L.Y)) < 350 && Extent.GetMax() > 350 && Extent.GetMax() < 1500)
+        {
+            It->SetActorHiddenInGame(true);
+            It->SetActorEnableCollision(false);
+        }
+    }
+
+    auto GroundAt = [&](const FVector& Local) -> double
+    {
+        const FVector World = GetActorTransform().TransformPosition(FVector(Local.X,Local.Y,0));
+        FHitResult Hit;
+        FCollisionQueryParams Query(SCENE_QUERY_STAT(ColonialGround),false,this);
+        if (GetWorld()->LineTraceSingleByChannel(Hit,FVector(World.X,World.Y,20000),FVector(World.X,World.Y,-20000),ECC_WorldStatic,Query))
+            return Hit.ImpactPoint.Z;
+        return GetActorLocation().Z;
+    };
+
+    // Layout, in the house frame: +X runs right as seen from the road, +Y toward the road.
+    const double W = L.W, D = L.D, Side = L.Wing;
+    const double PorchD = bPorch ? 300 : 0;
+    const double MainW = W*.62, WingW = W-MainW;
+    const double MainD = FMath::Min(D-PorchD,920.);
+    const double FrontY = D/2 - PorchD, BackY = FrontY - MainD;
+    const double MainX0 = Side > 0 ? -W/2 : W/2-MainW, MainX1 = MainX0+MainW;
+    const double WingX0 = Side > 0 ? MainX1 : -W/2, WingX1 = Side > 0 ? W/2 : MainX0;
+    const double WingFront = FrontY-40, WingD = MainD*.8, WingBack = WingFront-WingD;
+    const double MainEave = 550, WingEave = 290;
+
+    // The floor stands a little above the lawn at the front door. The wing's garage sits at the
+    // ground beside it, lower on a slope.
+    const double Floor = GroundAt(FVector((MainX0+MainX1)/2,FrontY+120,0)) + 90;
+    SetActorLocation(FVector(L.X,L.Y,Floor));
+    const double WingOutX = Side > 0 ? W/2+160 : -W/2-160;
+    const double WingGround = FMath::Clamp(GroundAt(FVector(WingOutX,(WingFront+WingBack)/2,0)) - Floor,-380.,-200.);
+
+    TMap<FString,UMaterialInstanceDynamic*> Paints;
+    auto Paint = [&](const TCHAR* Hex)
+    {
+        auto*& Found = Paints.FindOrAdd(Hex);
+        if (!Found)
+        {
+            Found = UMaterialInstanceDynamic::Create(Surface,this);
+            Found->SetVectorParameterValue(TEXT("Color"),FLinearColor::FromSRGBColor(FColor::FromHex(Hex)));
+        }
+        return Found;
+    };
+    int32 Serial = 0;
+    auto Part = [&](FVector At,FVector Size,UMaterialInterface* Look,bool bSolid,FQuat Turn = FQuat::Identity)
+    {
+        auto* Piece = NewObject<UStaticMeshComponent>(this,*FString::Printf(TEXT("Part%d"),Serial++));
+        Piece->SetupAttachment(RootComponent);
+        Piece->SetStaticMesh(Cube);
+        Piece->SetRelativeTransform(FTransform(Turn,At,Size/100));
+        Piece->SetMaterial(0,Look);
+        Piece->SetCollisionProfileName(bSolid ? TEXT("BlockAllDynamic") : TEXT("NoCollision"));
+        if (!bSolid) Piece->SetCastShadow(false);
+        Piece->RegisterComponent();
+        return Piece;
+    };
+    auto* Siding = Paint(L.Siding);
+    auto* Trim = Paint(TEXT("F2F1EC"));
+    auto* Shutter = Paint(L.Shutters);
+    auto* Shingles = Paint(L.Roof);
+    auto* Concrete = Paint(TEXT("B1AEA6"));
+    auto* Granite = Paint(TEXT("A9A59B"));
+
+    // A shingle slab from a high point to a low point, long across `Ridge`.
+    auto Slab = [&](FVector High,FVector Low,FVector Ridge,double Across,UMaterialInterface* Look)
+    {
+        FVector Normal = FVector::CrossProduct(Ridge,Low-High).GetSafeNormal();
+        if (Normal.Z < 0) Normal = -Normal;
+        Part((High+Low)/2 + Normal*5,FVector(Across,(Low-High).Size()+10,12),Look,true,
+             FRotationMatrix::MakeFromXZ(Ridge,Normal).ToQuat());
+    };
+    // Block with gable ends: walls, roof ridge parallel to the facade, triangular ends.
+    auto Block = [&](double X0,double X1,double YFront,double YBack,double Bottom,double Eave,bool bBothEnds)
+    {
+        const double Mid = (YFront+YBack)/2, Depth = YFront-YBack, Rise = Depth/2*.55;
+        Part(FVector((X0+X1)/2,Mid,(Bottom+Eave)/2),FVector(X1-X0,Depth,Eave-Bottom),Siding,true);
+        const FVector Ridge(1,0,0);
+        const double Across = X1-X0+70, Drop = 40*Rise/(Depth/2);
+        Slab(FVector((X0+X1)/2,Mid,Eave+Rise),FVector((X0+X1)/2,YFront+40,Eave-Drop),Ridge,Across,Shingles);
+        Slab(FVector((X0+X1)/2,Mid,Eave+Rise),FVector((X0+X1)/2,YBack-40,Eave-Drop),Ridge,Across,Shingles);
+        constexpr int32 Steps = 9;
+        for (int32 I=0;I<Steps;++I)
+        {
+            const double H = Rise/Steps, Run = Depth*(1-(I+.5)/Steps);
+            Part(FVector(X0+9,Mid,Eave+I*H+H/2),FVector(18,Run,H+1.5),Siding,true);
+            if (bBothEnds) Part(FVector(X1-9,Mid,Eave+I*H+H/2),FVector(18,Run,H+1.5),Siding,true);
+        }
+        return Rise;
+    };
+
+    // Foundation and the two blocks.
+    Part(FVector((MainX0+MainX1)/2,(FrontY+BackY)/2,-200),FVector(MainW,MainD,400),Concrete,true);
+    const double MainRise = Block(MainX0,MainX1,FrontY,BackY,0,MainEave,true);
+    {
+        const double Bottom = WingGround-60;
+        // The wing's outer end is its gable; the inner end meets the main block.
+        const double Mid = (WingFront+WingBack)/2, Depth = WingD, Rise = Depth/2*.55;
+        Part(FVector((WingX0+WingX1)/2,Mid,(Bottom+WingEave)/2),FVector(WingW,Depth,WingEave-Bottom),Siding,true);
+        const double Across = WingW+70, Drop = 40*Rise/(Depth/2);
+        Slab(FVector((WingX0+WingX1)/2,Mid,WingEave+Rise),FVector((WingX0+WingX1)/2,WingFront+40,WingEave-Drop),FVector(1,0,0),Across,Shingles);
+        Slab(FVector((WingX0+WingX1)/2,Mid,WingEave+Rise),FVector((WingX0+WingX1)/2,WingBack-40,WingEave-Drop),FVector(1,0,0),Across,Shingles);
+        constexpr int32 Steps = 8;
+        const double OutX = Side > 0 ? WingX1 : WingX0;
+        for (int32 I=0;I<Steps;++I)
+        {
+            const double H = Rise/Steps, Run = Depth*(1-(I+.5)/Steps);
+            Part(FVector(OutX - Side*9,Mid,WingEave+I*H+H/2),FVector(18,Run,H+1.5),Siding,true);
+        }
+        // Two garage doors on the outer end, a window or bay above them.
+        auto* Door = Paint(L.Garage);
+        for (double Offset : {-(WingD*.25),WingD*.25})
+        {
+            Part(FVector(OutX+Side*4,Mid+Offset,WingGround+112),FVector(8,235,225),Trim,false);
+            Part(FVector(OutX+Side*7,Mid+Offset,WingGround+108),FVector(6,215,210),Door,false);
+            for (double Rail : {-60.,0.,60.})
+                Part(FVector(OutX+Side*10.5,Mid+Offset,WingGround+108+Rail),FVector(2,215,3),Concrete,false);
+        }
+        if (bBay)
+        {
+            Part(FVector(OutX+Side*22,Mid,150),FVector(44,170,135),Trim,false);
+            Part(FVector(OutX+Side*45,Mid,150),FVector(4,150,115),Glass,false);
+        }
+        else
+        {
+            Part(FVector(OutX+Side*3,Mid,160),FVector(7,104,150),Trim,false);
+            Part(FVector(OutX+Side*6,Mid,160),FVector(4,88,134),Glass,false);
+        }
+    }
+
+    // Windows with trim, panes and shutters. Face is +1 toward the road, -1 for the back.
+    auto Window = [&](double X,double Y,double Z,double Face,bool bShutters)
+    {
+        Part(FVector(X,Y+Face*3,Z),FVector(104,6,160),Trim,false);
+        Part(FVector(X,Y+Face*6,Z),FVector(88,3,144),Glass,false);
+        Part(FVector(X,Y+Face*8,Z),FVector(3,2,144),Trim,false);
+        Part(FVector(X,Y+Face*8,Z),FVector(88,2,3),Trim,false);
+        if (bShutters)
+            for (double Sign : {-1.,1.})
+                Part(FVector(X+Sign*(52+17),Y+Face*3,Z),FVector(34,5,160),Shutter,false);
+    };
+    const double Bay = MainW/5;
+    for (int32 Bay5=0;Bay5<5;++Bay5)
+    {
+        const double X = MainX0 + Bay*(Bay5+.5);
+        Window(X,FrontY,420,1,true);
+        if (Bay5 != 2) Window(X,FrontY,150,1,true);
+        Window(X,BackY,420,-1,false);
+        Window(X,BackY,150,-1,false);
+    }
+    Window((WingX0+WingX1)/2,WingFront,150,1,true);
+
+    // Front door, steps and (where the house has one) a pediment.
+    const double DoorX = MainX0 + MainW/2;
+    Part(FVector(DoorX,FrontY+3,110),FVector(150,6,225),Trim,false);
+    Part(FVector(DoorX,FrontY+7,105),FVector(100,6,210),Paint(L.Door),false);
+    Part(FVector(DoorX,FrontY+9,115),FVector(52,2,100),Paint(L.Door),false);
+    if (bPediment)
+    {
+        Part(FVector(DoorX,FrontY+14,236),FVector(190,28,14),Trim,false);
+        Part(FVector(DoorX,FrontY+14,252),FVector(130,22,16),Trim,false);
+        for (double Sign : {-1.,1.})
+            Part(FVector(DoorX+Sign*82,FrontY+10,120),FVector(14,12,240),Trim,false);
+    }
+    if (!bPorch)
+    {
+        Part(FVector(DoorX,FrontY+55,-12),FVector(190,80,30),Granite,true);
+        Part(FVector(DoorX,FrontY+105,-47),FVector(170,60,30),Granite,true);
+    }
+
+    // Farmer's porch across the front, wrapping around the end away from the wing.
+    if (bPorch)
+    {
+        const double PX0 = Side > 0 ? MainX0-260 : MainX0, PX1 = Side > 0 ? MainX1 : MainX1+260;
+        const double Len = PX1-PX0, PMid = (PX0+PX1)/2, Out = FrontY+PorchD;
+        Part(FVector(PMid,FrontY+PorchD/2,-8),FVector(Len,PorchD,20),Trim,true);
+        Part(FVector(PMid,Out-2,-48),FVector(Len,3,60),Trim,false);   // lattice skirt
+        Slab(FVector(PMid,FrontY,300),FVector(PMid,Out+25,235),FVector(1,0,0),Len+40,Shingles);
+        for (double Post = PX0+10; Post <= PX1-10; Post += Len/6)
+            Part(FVector(Post,Out-12,140),FVector(11,11,270),Trim,false);
+        for (double Rail : {18.,92.})
+            Part(FVector(PMid,Out-12,Rail),FVector(Len,5,6),Trim,false);
+        // Wrapped end.
+        const double EndX = Side > 0 ? PX0 : PX1;
+        Part(FVector(EndX+Side*0,FrontY-80,-8),FVector(20,300,20),Trim,false);
+        Part(FVector(DoorX,FrontY+PorchD/2+10,-28),FVector(150,150,40),Granite,true);
+    }
+
+    // Dormers on the front slope.
+    if (bDormers)
+    {
+        for (double Frac : {.28,.72})
+        {
+            const double X = MainX0 + MainW*Frac, Mid = (FrontY+BackY)/2;
+            const double Along = MainD/2*.5, Y = Mid+Along;
+            const double Z = MainEave + MainRise*(1-Along/(MainD/2));
+            Part(FVector(X,Y,Z+50),FVector(130,110,120),Siding,true);
+            Part(FVector(X,Y+57,Z+52),FVector(100,5,130),Trim,false);
+            Part(FVector(X,Y+60,Z+52),FVector(76,3,108),Glass,false);
+            Slab(FVector(X,Y-30,Z+150),FVector(X,Y+70,Z+105),FVector(1,0,0),160,Shingles);
+            Slab(FVector(X,Y-30,Z+150),FVector(X,Y-130,Z+105),FVector(1,0,0),160,Shingles);
+        }
+    }
+
+    // Chimney at the back where wing and main block meet.
+    Part(FVector(Side > 0 ? MainX1-50 : MainX0+50,BackY+60,MainEave),FVector(80,110,500),Siding,true);
+    Part(FVector(Side > 0 ? MainX1-50 : MainX0+50,BackY+60,MainEave+260),FVector(94,124,16),Trim,false);
+}

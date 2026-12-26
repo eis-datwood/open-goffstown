@@ -1,0 +1,182 @@
+#include "Inventory.h"
+#include "Net/UnrealNetwork.h"
+#include "Components/StaticMeshComponent.h"
+#include "Components/PointLightComponent.h"
+#include "ProceduralMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Materials/MaterialInstanceDynamic.h"
+
+namespace
+{
+    const FItemDef Catalog[] = {
+        {TEXT("hammer"),    TEXT("Hammer"),       50, 190, .85f, false},
+        {TEXT("bat"),       TEXT("Baseball bat"), 35, 240, .70f, false},
+        {TEXT("flashlight"),TEXT("Flashlight"),    0,   0, .30f, true},
+        {TEXT("fists"),     TEXT("Fists"),         8, 150, .50f, false},
+    };
+}
+
+const FItemDef* FindItem(FName Id)
+{
+    if (Id.IsNone()) return nullptr;
+    for (const FItemDef& Def : Catalog)
+        if (Id == FName(Def.Id)) return &Def;
+    return nullptr;
+}
+
+UInventoryComponent::UInventoryComponent()
+{
+    SetIsReplicatedByDefault(true);
+}
+
+void UInventoryComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+    Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+    DOREPLIFETIME_CONDITION(UInventoryComponent,Items,COND_OwnerOnly);
+    DOREPLIFETIME_CONDITION(UInventoryComponent,Selected,COND_OwnerOnly);
+    DOREPLIFETIME(UInventoryComponent,HeldId);
+}
+
+void UInventoryComponent::Add(FName Id,int32 Count)
+{
+    if (!GetOwner() || !GetOwner()->HasAuthority() || !FindItem(Id) || Count < 1) return;
+    if (FItemStack* Stack = Items.FindByPredicate([&](const FItemStack& S) { return S.Id == Id; }))
+        Stack->Count += Count;
+    else
+        Items.Add({Id,Count});
+    Changed.Broadcast();
+}
+
+void UInventoryComponent::Select(int32 Slot)
+{
+    if (!GetOwner() || !GetOwner()->HasAuthority()) return;
+    Selected = (Slot == Selected || !Items.IsValidIndex(Slot)) ? INDEX_NONE : Slot;
+    HeldId = Items.IsValidIndex(Selected) ? Items[Selected].Id : NAME_None;
+    Changed.Broadcast();
+}
+
+double BatRadius(double Z)
+{
+    if (Z < -1.2 || Z > 93) return 0;
+    if (Z < 1.5) return 2.6*FMath::Sqrt(FMath::Max(0.,1-FMath::Square((1.5-Z)/2.7)));
+    if (Z < 4.5) return FMath::Lerp(2.6,1.5,(Z-1.5)/3.);
+    if (Z < 30) return 1.5;
+    if (Z < 76) { const double T = (Z-30)/46.; return FMath::Lerp(1.5,3.45,T*T*(3-2*T)); }
+    if (Z < 86) return 3.45;
+    return 3.45*FMath::Sqrt(FMath::Max(0.,1-FMath::Square((Z-86)/7.)));
+}
+
+UPrimitiveComponent* MakeItemPart(UObject* Owner,const FItemPart& P,UMaterialInterface* Paint,UMaterialInstanceDynamic*& Material)
+{
+    UPrimitiveComponent* Part;
+    if (P.Shape == 3)
+    {
+        auto* Lathe = NewObject<UProceduralMeshComponent>(Owner);
+        constexpr int32 Rings = 120, Sides = 22;
+        TArray<FVector> Vertices, Normals;
+        TArray<FVector2D> UV;
+        TArray<int32> Triangles;
+        for (int32 R=0;R<=Rings;++R)
+        {
+            const double Z = FMath::Lerp(-1.2,93.,double(R)/Rings);
+            const double Slope = (BatRadius(Z+.4)-BatRadius(Z-.4))/.8;
+            for (int32 S=0;S<=Sides;++S)
+            {
+                const double Angle = 2*PI*S/Sides, C = FMath::Cos(Angle), N = FMath::Sin(Angle);
+                Vertices.Add(FVector(C*BatRadius(Z),N*BatRadius(Z),Z));
+                Normals.Add(FVector(C,N,-Slope).GetSafeNormal());
+                UV.Add(FVector2D(double(S)/Sides,double(R)/Rings));
+            }
+        }
+        for (int32 R=0;R<Rings;++R)
+            for (int32 S=0;S<Sides;++S)
+            {
+                const int32 A = R*(Sides+1)+S, B = A+Sides+1;
+                Triangles.Append({A,A+1,B,A+1,B+1,B});
+            }
+        Lathe->CreateMeshSection(0,Vertices,Triangles,Normals,UV,TArray<FColor>(),TArray<FProcMeshTangent>(),false);
+        Part = Lathe;
+    }
+    else
+    {
+        auto* Block = NewObject<UStaticMeshComponent>(Owner);
+        Block->SetStaticMesh(LoadObject<UStaticMesh>(nullptr,P.Shape == 2 ? TEXT("/Engine/BasicShapes/Sphere.Sphere")
+                                                    : P.Shape == 1 ? TEXT("/Engine/BasicShapes/Cylinder.Cylinder")
+                                                                   : TEXT("/Engine/BasicShapes/Cube.Cube")));
+        Block->SetRelativeScale3D(P.Size/100);
+        Part = Block;
+    }
+    Part->SetRelativeLocation(P.Place);
+    Material = UMaterialInstanceDynamic::Create(Paint,Owner);
+    Material->SetVectorParameterValue(TEXT("Color"),FLinearColor::FromSRGBColor(FColor::FromHex(P.Hex)));
+    Part->SetMaterial(0,Material);
+    Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    return Part;
+}
+
+void ItemParts(FName Id,TArray<FItemPart>& Out)
+{
+    if (Id == TEXT("bat"))
+        Out = {{3,{0,0,0},{7,7,94},TEXT("D9AE72")},
+               {1,{0,0,17.5},{3.3,3.3,25},TEXT("26262A")}}; // Taped grip.
+    else if (Id == TEXT("hammer"))
+        Out = {{true,{0,0,19},{3.2,3.2,38},TEXT("A57955")},
+               {false,{0,0,41},{16,5,6.5},TEXT("8A8F96")},
+               {false,{-9.5,0,40},{4,2.5,6},TEXT("8A8F96")}};
+    else if (Id == TEXT("flashlight"))
+        Out = {{true,{0,0,9},{4,4,18},TEXT("2B2F36")},
+               {true,{0,0,21},{6.4,6.4,8},TEXT("6B7078")},
+               {true,{0,0,25.4},{5.4,5.4,1},TEXT("55524A")}};
+}
+
+APickup::APickup()
+{
+    bReplicates = true;
+    RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
+    // A soft warm glow so loose items stand out.
+    Glow = CreateDefaultSubobject<UPointLightComponent>(TEXT("Glow"));
+    Glow->SetupAttachment(RootComponent);
+    Glow->SetRelativeLocation(FVector(0,0,28));
+    Glow->SetLightColor(FLinearColor(1.f,.8f,.4f));
+    Glow->SetIntensity(120);
+    Glow->SetAttenuationRadius(130);
+    Glow->SetCastShadows(false);
+}
+
+void APickup::SetFocused(bool bOn)
+{
+    Glow->SetIntensity(bOn ? 700 : 120);
+    Glow->SetAttenuationRadius(bOn ? 220 : 130);
+}
+
+void APickup::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+    Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+    DOREPLIFETIME(APickup,ItemId);
+}
+
+void APickup::Init(FName Id)
+{
+    ItemId = Id;
+    Build();
+}
+
+void APickup::Build()
+{
+    for (auto& Part : Parts) if (Part) Part->DestroyComponent();
+    Parts.Reset();
+    TArray<FItemPart> Recipe;
+    ItemParts(ItemId,Recipe);
+    auto* Paint = LoadObject<UMaterialInterface>(nullptr,TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+    // Lie flat: the handle axis runs sideways, resting a few centimeters up.
+    for (const FItemPart& P : Recipe)
+    {
+        UMaterialInstanceDynamic* Material = nullptr;
+        UPrimitiveComponent* C = MakeItemPart(this,P,Paint,Material);
+        C->SetupAttachment(RootComponent);
+        C->SetRelativeRotation(FRotator(0,0,90));
+        C->SetRelativeLocation(FRotator(0,0,90).RotateVector(P.Place - FVector(0,0,30)) + FVector(0,0,4));
+        C->RegisterComponent();
+        Parts.Add(C);
+    }
+}

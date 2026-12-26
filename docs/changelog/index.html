@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Open Goffstown | Development log</title>
+<style>
+* { box-sizing: border-box }
+body { margin: 0; background: #f6f4eb; color: #183930; font: 1.05rem/1.6 system-ui,sans-serif }
+header { background: #103c35; color: #faf7e9; position: relative; overflow: hidden }
+header svg { position: absolute; bottom: 0; right: 0; height: 100%; opacity: .38 }
+.wrap { width: min(90%, 52rem); margin: auto; position: relative; padding: 4rem 0 }
+h1,h2 { font-family: Georgia,serif; font-weight: normal; line-height: 1.08; margin: .45em 0 }
+h1 { font-size: clamp(2.6rem,8vw,5.8rem); letter-spacing: -.05em }
+h2 { font-size: clamp(2rem,5vw,3rem) }
+small,time { font: bold .8rem/1.5 system-ui; letter-spacing: .13em; text-transform: uppercase }
+small { color: #ffce80 }
+time { color: #855019 }
+article { border-left: 2px solid #bbccc1; padding: 0 0 2rem clamp(1rem,4vw,3rem); position: relative }
+article::before { content: ""; position: absolute; left: -7px; top: .5rem; width: 12px; height: 12px; background: #bd651f; border-radius: 50% }
+figure { margin: 2rem 0 }
+img { display: block; width: 100%; border-radius: .5rem }
+figcaption { font-size: .9rem; margin-top: .6rem }
+aside { background: #e2eade; padding: 1rem 1.4rem; border-radius: .5rem }
+</style>
+</head>
+<body>
+<header>
+<svg viewBox="0 0 500 300" fill="none" stroke="#9cceaf" aria-hidden="true">
+  <defs><path id="ridge" d="M-40 340 Q80 130 175 165 T315 90 Q365 -55 560 35"/></defs>
+  <use href="#ridge" y="-90"/><use href="#ridge" y="-70"/><use href="#ridge" y="-50"/>
+  <use href="#ridge" y="-30"/><use href="#ridge" y="-10"/><use href="#ridge" y="10"/>
+  <use href="#ridge" y="30"/><use href="#ridge" y="50"/><use href="#ridge" y="70"/>
+  <use href="#ridge" y="90"/><use href="#ridge" y="110"/><use href="#ridge" y="130"/>
+</svg>
+<div class="wrap">
+<small>New Hampshire &nbsp; / &nbsp; 03045</small>
+<h1>Open Goffstown</h1>
+Development log &nbsp; · &nbsp; Alene Lane
+</div>
+</header>
+<main class="wrap">
+<!-- Add newest articles first. For screenshots, use
+<figure><img src="images/YYYY-MM-DD-view.webp" alt="Describe the scene" loading="lazy">
+<figcaption>Location and change shown</figcaption></figure>
+-->
+<article>
+<time datetime="2026-12-26">December 26, 2026</time>
+<h2>Settings, LAN games, driving together and ten more houses</h2>
+<p>A settings screen now covers mouse inversion, run by default and every key binding. Hosted games announce themselves on the local network, and the menu lists them. Players carry name tags. Driving works across the network: the driver steers a car the server owns, passengers can look around, a rolled car rights itself, and the view leaves the cabin while the car is on its side. Houses 37, 41, 43, 65, 71, 82, 83 and 93 Alene Lane now have their own colors and layouts, the 62 Alene Lane yard has real oaks and aspens, scanned mulch, and the roadside mailboxes at 37 and 41 moved off the pavement. The game has an icon.</p>
+<p>Under the hood: trees are Nanite instances and the yard trees now join the same instanced stands as the woodland, which is the base for covering the whole town.</p>
+</article>
+<article>
+<time datetime="2026-12-24">December 24, 2026 (later)</time>
+<h2>Power lines, yards and a way to ship it</h2>
+<p>Utility poles from the town's pole data now line the roads, joined by sagging wires, and a double-circuit steel transmission line crosses the woods west of Alene Lane. 62 and 59 Alene Lane gained mulch beds, boulders, real shrubs and a mown lawn with a turf texture. The porch steps are gone and both porch ends have railings. The 62 mailbox moved to the driveway.</p>
+<p>Multiplayer grew up: a version check on join, a server console (list, kick, ban, say), punching knocks other players down without killing them, and the cars use networked physics prediction. There is now a main menu with Play, Host (LAN), Join and Credits, and tools that package the game and publish GitHub releases that a launcher updates by downloading only changed chunks.</p>
+</article>
+<article>
+<time datetime="2026-12-24">December 24, 2026</time>
+<h2>A car on Alene Lane</h2>
+<p>An off-road buggy waits by the mailbox at 62 Alene Lane. Walk up, right-click to get in, then drive with WASD, Space for the handbrake and H for headlights. V switches between the chase camera and the driver's seat, and the view swings back to face forward when you stop moving the mouse. F or right-click gets you out. Walk up to the driver's (left) side to drive, or the passenger (right) side to ride along.</p>
+<ul>
+<li>The map edge is now a thick wall with a shimmering northern-lights curtain, so a fast car cannot slip through it.</li>
+<li>Driving is local for now. Handling, scale and the starting pull on slopes are still being tuned.</li>
+<li>There is no driver figure in the seat yet, no engine sound and no crash damage.</li>
+</ul>
+</article>
+<article>
+<time datetime="2026-12-24">December 24, 2026</time>
+<h2>Pick it up, swing it, break it</h2>
+<p>You start with empty hands. A bat, a hammer and a flashlight lie in the house at 62 Alene Lane. Right-click a glowing item to pick it up, choose it from the hotbar with 1 to 6 or the mouse wheel, and left-click to use it. With nothing in hand you punch.</p>
+<ul>
+<li>Strikes dent things first, then break them with debris and sound. Windows shatter at a touch.</li>
+<li>Hold Ctrl or C to crouch (the camera lowers; the body pose is still to come).</li>
+<li>The server owns the inventory and decides what breaks, so the same rules will carry over to online play.</li>
+</ul>
+</article>
+<article>
+<time datetime="2026-12-24">December 24, 2026</time>
+<h2>Mailboxes, trees and a sturdier house</h2>
+<p>Fourteen houses on Alene Lane now have a mailbox with their street number, and 1,605 trees fill the woods. In the house, the attic stairs have treads and risers, the roof holds you up, and breaking a wall now removes its siding too. The character is also a little smaller.</p>
+</article>
+<article>
+<time datetime="2026-12-23">December 23, 2026</time>
+<h2>Inside Building 6040</h2>
+<p>Clapboard siding, divided windows, a chimney and a covered entry frame the first furnished house. Step inside to find a hearth, a kitchen and dining area, then head upstairs to the bookshelves, writing desk and bedroom. This is an original layout for the game.</p>
+<figure><img src="images/2026-12-23-porch.png" alt="Blue two-story house with white trim and stairs rising from the driveway." width="960" style="height:auto">
+<figcaption>The covered entrance from the driveway in AleneTown.</figcaption></figure>
+<figure><img src="images/2026-12-23-hearth.png" alt="A green sofa and striped rug facing the brick fireplace in the living room." loading="lazy">
+<figcaption>The first furnished room, looking toward the hearth.</figcaption></figure>
+</article>
+<article>
+<time datetime="2026-12-23">December 23, 2026</time>
+<h2>From the driveway to the second floor</h2>
+<p>Walk, run and jump in first person. In the local AleneTown preview, climb the front steps of Building 6040, press E to slide the door open and try the gold light switch just inside. The two-story interior is an original prototype.</p>
+</article>
+<article>
+<time datetime="2026-12-22">December 22, 2026</time>
+<h2>Town GIS preview</h2>
+<p>AleneTown follows municipal outlines for streets, driveways, buildings, decks and outbuildings. The local preview combines mapped tree locations with estimated woodland. Rooflines and tree shapes remain provisional.</p>
+</article>
+<article>
+<time datetime="2026-12-22">December 22, 2026</time>
+<h2>The first houses on Alene Lane</h2>
+<p>AleneHomes adds 15 simple house shells and connecting driveways. The 2025 aerial guided placement. Roof shapes, heights and paths beneath trees are estimates. The map now shares its ground and road materials with Play sessions.</p>
+</article>
+<article>
+<time datetime="2026-12-22">December 22, 2026</time>
+<h2>Grass, soil and exposed rock</h2>
+<p>AleneGround replaces the grid with varied grass tones, soil along the gravel shoulders and rock on steeper slopes. These colors are estimates based on slope and distance from the road.</p>
+</article>
+<article>
+<time datetime="2026-12-22">December 22, 2026</time>
+<h2>Smoother gravel shoulders</h2>
+<p>AleneEdges follows the shoulder contour between terrain grid points. Compare the entrance, side street and turnaround with AleneSurface to see the rounded edges.</p>
+</article>
+<article>
+<time datetime="2026-12-22">December 22, 2026</time>
+<h2>Asphalt and gravel preview</h2>
+<p>Open AleneSurface to compare darker asphalt, fine aggregate and gravel shoulders with the original AleneRoad map. Both use the same terrain and road geometry.</p>
+</article>
+<article>
+<time datetime="2026-12-22">December 22, 2026</time>
+<h2>Following the pavement</h2>
+<p>The first road pass follows Alene Lane from the northern junction past the side street to the turnaround. We used August 2025 USDA aerial imagery to trace the pavement and estimated its path beneath the trees.</p>
+</article>
+<article>
+<time datetime="2026-12-22">December 22, 2026</time>
+<h2>Alene Lane takes shape</h2>
+<p>Our first landscape covers 1,008 meters on each side. It follows USGS elevation data, with a starting point near the north end of Alene Lane. We reopened the saved map and checked 1,681 ground heights against the source heightmap. All matched within one centimeter.</p>
+</article>
+<article>
+<time datetime="2026-12-22">December 22, 2026</time>
+<h2>Starting on Alene Lane</h2>
+<p>Our first goal is to walk one familiar street, from the slope of the pavement to the rooflines between the trees.</p>
+<ul>
+<li>Set up a shared Unreal Engine 5.8.4 project for the game, editor and dedicated server.</li>
+<li>Planned local exploration and online play on the same map.</li>
+<li>Created a register for terrain, roads and building data.</li>
+</ul>
+<aside><strong>Up next</strong> &nbsp; Test walking and joining a session on a temporary map, then check the terrain against real elevations.</aside>
+</article>
+</main>
+</body>
+</html>

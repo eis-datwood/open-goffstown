@@ -74,3 +74,39 @@ Plugins/**/Intermediate/*
 
 # Cache files for the editor to use
 DerivedDataCache/*
+
+# Personal notes, source datasets and local exports
+/Local/
+/gis/raw/
+/gis/processed/
+/gis/__pycache__/
+/src/OpenGoffstown/Content/OpenGoffstown/LocalGIS/
+# Third-party marketplace packs are licensed to the project owner, not for redistribution in this repository.
+/src/OpenGoffstown/Content/DZ_Assets/
+/dist/
+
+# Unreal projects and plugins nested under src
+/src/**/Binaries/
+/src/**/Intermediate/
+/src/**/Saved/
+/src/**/DerivedDataCache/
+/src/**/.vs/
+/src/**/.idea/
+/src/**/.vscode/
+/src/**/Content/Developers/
+/src/**/Content/Collections/
+/src/**/.vsconfig
+
+# Private third-party asset sources (licenses unchecked, public repo)
+/assets-private/
+/src/OpenGoffstown/Content/Utility/
+/src/OpenGoffstown/Content/GV_FreeShrubsPack/
+/src/OpenGoffstown/Content/PN_GrassLibrary/
+
+# Packaged builds and release staging
+/dist/
+
+# Launcher build output
+/launcher/**/bin/
+/launcher/**/obj/
+/src/**/Build/Windows/FileOpenOrder/

@@ -1,0 +1,15 @@
+# Credits and asset licenses
+
+Open Goffstown's own code and data are under the repo license. Third-party art is **not** stored in this
+repository (it is git-ignored). It is included in packaged game builds under each asset's license:
+
+| Asset | Source | License | Obligation |
+|---|---|---|---|
+| Wood Utility Poles | Fab | CC-BY 4.0 | Credit the author in-game and here (author: Eleanie) |
+| 025_Grass (turf texture) | Fab, by NoblesseOblige-No.1 | CC-BY 4.0 | Credit the author in-game and here |
+| Free Shrubs Pack (Ultra Realistic Wind) | Fab, by Greenleaf Vision | Fab Standard License | Ship only inside the built game, never as loose files |
+| temperate Vegetation: optimized Grass Library | Fab (Project Nature) | Fab Standard License | Ship only inside the built game, never as loose files |
+| DZ Sample Trees | Fab | Fab Standard License | Ship only inside the built game, never as loose files |
+| Forest Mulch (mulch bed texture) | Fab, Quixel Megascans | Fab Standard License | Ship only inside the built game, never as loose files |
+
+Map data: Town of Goffstown GIS and NH GIS layers. House appearance references are private and not redistributed.
