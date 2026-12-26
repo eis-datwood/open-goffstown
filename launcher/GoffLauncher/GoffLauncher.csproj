@@ -9,7 +9,7 @@
     <RootNamespace>GoffLauncher</RootNamespace>
     <StartupObject>GoffLauncher.Program</StartupObject>
     <ApplicationIcon>..\..\src\OpenGoffstown\Build\Windows\Application.ico</ApplicationIcon>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
   <ItemGroup>
