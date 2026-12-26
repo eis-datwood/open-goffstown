@@ -134,16 +134,20 @@ static bool BuildPoleMaterials()
     Master->SetShadingModel(MSM_DefaultLit);
     Master->bUsedWithInstancedStaticMeshes = true;
     Master->bUsedWithNanite = true;
-    auto Param = [&](const TCHAR* Name,EMaterialSamplerType Type,int32 Row,const TCHAR* Output,EMaterialProperty Property)
+    auto Param = [&](const TCHAR* Name,int32 Row,const TCHAR* Output,EMaterialProperty Property)
     {
         auto* S = CastChecked<UMaterialExpressionTextureSampleParameter2D>(UMaterialEditingLibrary::CreateMaterialExpression(Master,UMaterialExpressionTextureSampleParameter2D::StaticClass(),-500,Row*220));
-        S->ParameterName = Name; S->SamplerType = Type;
-        UMaterialEditingLibrary::ConnectMaterialProperty(S,Output,Property);
+        // The cook compiles the parent before any instance overrides are applied.
+        S->ParameterName = Name;
+        S->Texture = LoadObject<UTexture>(nullptr,*FString::Printf(TEXT("/Game/Utility/Textures/T_Pole1_%s.T_Pole1_%s"),Name,Name));
+        if (!S->Texture) { UE_LOG(LogTemp,Error,TEXT("Missing pole default %s"),Name); return false; }
+        S->AutoSetSampleType();
+        return UMaterialEditingLibrary::ConnectMaterialProperty(S,Output,Property);
     };
-    Param(TEXT("BaseColor"),SAMPLERTYPE_Color,0,TEXT("RGB"),MP_BaseColor);
-    Param(TEXT("Normal"),SAMPLERTYPE_Normal,1,TEXT("RGB"),MP_Normal);
-    Param(TEXT("Roughness"),SAMPLERTYPE_LinearGrayscale,2,TEXT("R"),MP_Roughness);
-    Param(TEXT("Metallic"),SAMPLERTYPE_LinearGrayscale,3,TEXT("R"),MP_Metallic);
+    if (!Param(TEXT("BaseColor"),0,TEXT("RGB"),MP_BaseColor) ||
+        !Param(TEXT("Normal"),1,TEXT("RGB"),MP_Normal) ||
+        !Param(TEXT("Roughness"),2,TEXT("R"),MP_Roughness) ||
+        !Param(TEXT("Metallic"),3,TEXT("R"),MP_Metallic)) return false;
     Master->PostEditChange();
     FSavePackageArgs Args;
     Args.TopLevelFlags = RF_Public | RF_Standalone;
@@ -423,6 +427,7 @@ static FAutoConsoleCommand BuildGrassCommand(TEXT("Goff.BuildGrass"),
 
 int32 UAuroraMaterialCommandlet::Main(const FString& Params)
 {
+    if (FParse::Param(*Params,TEXT("PolesOnly"))) return BuildPoleMaterials() ? 0 : 1;
     ReportTrees();
     const bool bAurora = BuildAurora();
     const bool bPoles = BuildPoleMaterials();
