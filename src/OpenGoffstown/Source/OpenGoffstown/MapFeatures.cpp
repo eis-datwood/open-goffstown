@@ -109,14 +109,15 @@ AMapBoundary::AMapBoundary()
     RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Origin"));
     bReplicates = true;
     bAlwaysRelevant = true;
-    Cube = BasicCube();
+    static ConstructorHelpers::FObjectFinder<UStaticMesh> Sheet(TEXT("/Engine/BasicShapes/Plane.Plane"));
     for (int32 I=0;I<Bands*Combos;++I)
     {
         auto* Layer = CreateDefaultSubobject<UInstancedStaticMeshComponent>(*FString::Printf(TEXT("Aurora%d"),I));
         Layer->SetupAttachment(RootComponent);
-        Layer->SetStaticMesh(Cube);
+        Layer->SetStaticMesh(Sheet.Object);
         Layer->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         Layer->SetCastShadow(false);
+        Layer->SetCullDistances(0,18000);
         Curtains.Add(Layer);
     }
     Unlocked = {FIntPoint(0,0)};
@@ -183,7 +184,7 @@ void AMapBoundary::Rebuild()
     for (auto& Layer : Curtains) Layer->ClearInstances();
     for (auto& Wall : Walls) Wall->DestroyComponent();
     Walls.Reset();
-    // The curtain is 8 km of sky in three bands. The wall is thick and tall so a fast car
+    // The wall is thick and tall so a fast car
     // cannot step through it in a single physics frame.
     constexpr double Inset = 100, Floor = -2000, Top = 12000, Thick = 400, Strip = 400;
     const double BandHeight = (Top-Floor)/Bands;
@@ -205,15 +206,15 @@ void AMapBoundary::Rebuild()
             Wall->SetCollisionProfileName(TEXT("BlockAllDynamic"));
             Wall->RegisterComponent();
             Walls.Add(Wall);
-            const FVector Along = Vertical ? FVector(Strip/100,.05,BandHeight/100) : FVector(.05,Strip/100,BandHeight/100);
-            const FVector Wide = Vertical ? FVector(.05,Strip/100,BandHeight/100) : FVector(Strip/100,.05,BandHeight/100);
-            (void)Along;
+            // A two-sided additive shader on a box shades both faces. Use one vertical sheet.
+            const FRotator Facing(0,Vertical ? 90 : 0,(Vertical ? Out.X : -Out.Y)*90);
+            const FVector Wide(Strip/100,BandHeight/100,1);
             int32 Index = 0;
             for (double T=-TileSize/2+Strip/2; T<TileSize/2; T+=Strip, ++Index)
                 for (int32 Band=0;Band<Bands;++Band)
                 {
                     const FVector Where = FVector(Center.X+Out.X*Half,Center.Y+Out.Y*Half,Floor + BandHeight*(Band+.5)) + Run*T;
-                    Curtains[Band*Combos + Index%Combos]->AddInstance(FTransform(FRotator::ZeroRotator,Where,Wide),true);
+                    Curtains[Band*Combos + Index%Combos]->AddInstance(FTransform(Facing,Where,Wide),true);
                 }
         }
     }

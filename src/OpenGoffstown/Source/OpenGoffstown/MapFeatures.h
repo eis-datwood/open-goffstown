@@ -42,7 +42,6 @@ public:
     static constexpr double TileSize = 100800.;
 private:
     UPROPERTY(ReplicatedUsing=Rebuild) TArray<FIntPoint> Unlocked;
-    UPROPERTY() TObjectPtr<UStaticMesh> Cube;
     UPROPERTY() TArray<TObjectPtr<class UInstancedStaticMeshComponent>> Curtains;
     UPROPERTY() TArray<TObjectPtr<class UMaterialInstanceDynamic>> Shimmer;
     UPROPERTY() TArray<TObjectPtr<class UBoxComponent>> Walls;
