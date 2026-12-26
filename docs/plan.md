@@ -2,6 +2,8 @@
 
 ## First playable milestone
 
+Regenerate utility pole materials with the AuroraMaterial commandlet and `-PolesOnly` after importing the five texture sets. Packaging checks the pole shaders and cooked textures.
+
 A player can walk the full length of Alene Lane in Goffstown, NH, recognize the houses and road grades, then join another player on the same street. Start with the road, its connecting junctions, all directly facing lots and enough surrounding terrain to frame the view. Confirm the boundary on the town map before cutting tiles.
 
 Use Windows x64 as the first test platform. Revisit hosting OS, player count, minimum GPU and distribution channel after measuring the pilot.
