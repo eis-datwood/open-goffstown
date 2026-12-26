@@ -76,7 +76,7 @@ namespace
                 TEXT("/Game/Vehicles/Q5/SM_Q5Wheel.SM_Q5Wheel"),
                 {TEXT("Phys_Wheel_FL"),TEXT("Phys_Wheel_FR"),TEXT("Phys_Wheel_BL"),TEXT("Phys_Wheel_BR")},
                 {TEXT("Phys_Wheel_FL"),TEXT("Phys_Wheel_FR"),TEXT("Phys_Wheel_BL"),TEXT("Phys_Wheel_BR")},
-                1.0,FVector(30,-37,122),118,238,66,1850,UGoffQ5WheelFront::StaticClass(),UGoffQ5WheelRear::StaticClass(),0,true};
+                1.0,FVector(22,-37,136),185,238,66,1850,UGoffQ5WheelFront::StaticClass(),UGoffQ5WheelRear::StaticClass(),0,true};
     }
 }
 
@@ -171,16 +171,15 @@ AGoffCar::AGoffCar(const FObjectInitializer& Init, const FCarSpec& Spec) : Super
     Boom->SetupAttachment(GetMesh());
     Boom->TargetArmLength = 650;
     Boom->SetRelativeLocation(FVector(0,0,Spec.BoomHeight));
-    Boom->SocketOffset = FVector(0,0,70);
+    Boom->SocketOffset = FVector::ZeroVector;
     Boom->bUsePawnControlRotation = true;
     // The chase pivot follows the car's position but stays upright in the world, so a car
     // on its roof does not drag the camera underground.
     Boom->SetUsingAbsoluteLocation(true);
-    Boom->bEnableCameraLag = true;
-    Boom->CameraLagSpeed = 8;
+    Boom->bEnableCameraLag = false; // UpdateChase filters the pivot independently per axis.
     Boom->bDoCollisionTest = true;
     Eyes = CreateDefaultSubobject<UCameraComponent>(TEXT("Eyes"));
-    Eyes->SetupAttachment(Boom);
+    Eyes->SetupAttachment(Boom,USpringArmComponent::SocketName);
     Eyes->PostProcessSettings.bOverride_MotionBlurAmount = true;
     Eyes->PostProcessSettings.MotionBlurAmount = 0;
 
@@ -212,8 +211,6 @@ float AGoffCar::SpeedKmh() const { return FMath::Abs(GetVehicleMovement()->GetFo
 void AGoffCar::PossessedBy(AController* NewController)
 {
     Super::PossessedBy(NewController);
-    if (auto* PC = Cast<APlayerController>(NewController))
-        PC->SetControlRotation(FRotator(-15,GetActorRotation().Yaw,0));
     // Leaving sets the parking brake; getting back in must release it, or the wheels
     // spin against it until Space is tapped.
     Gas = Brake = Steer = 0; bHand = false;
@@ -277,7 +274,7 @@ void AGoffCar::Axis(const FInputActionValue& Value,int32 Direction)
 {
     const float Amount = Value.Get<float>();
     if (FMath::Abs(Amount) > .01f) LastLook = GetWorld()->GetTimeSeconds();
-    if (bSeatView)
+    if (bSeatView && !bRolloverView)
     {
         // Head turn inside the cabin, in the car's own frame so the view rolls with it.
         if (Direction == 0) SeatLook.Yaw = FMath::Clamp(SeatLook.Yaw + Amount*.7,-140.,140.);
@@ -338,8 +335,18 @@ void AGoffCar::Tick(float Delta)
     }
     // Like most driving games: after a moment without mouse input the view swings back
     // behind (or ahead of) the car so you can see where you are going.
-    if (!bSeatView) Boom->SetWorldLocation(GetMesh()->GetComponentLocation() + FVector(0,0,BoomRest));
-    if (bSeatView)
+    UpdateChase(Delta);
+    const bool bOutside = NeedsOutsideView(bRolloverView);
+    if (bOutside != bRolloverView)
+    {
+        bRolloverView = bOutside;
+        ApplyCameraMode();
+        if (auto* PC = Cast<APlayerController>(Controller))
+            PC->SetControlRotation(FRotator(-15,GetActorRotation().Yaw,0));
+    }
+    if (!bSeatView || bRolloverView)
+        Boom->SetWorldLocation(ChasePivot());
+    if (bSeatView && !bRolloverView)
     {
         if (auto* PC = Cast<APlayerController>(Controller); PC && PC->IsLocalController())
         {
@@ -360,7 +367,7 @@ void AGoffCar::Tick(float Delta)
         if (GetWorld()->GetTimeSeconds() - LastLook > 1.2)
         {
         const FRotator Now = PC->GetControlRotation();
-        const FRotator Goal(bSeatView ? -3 : -15,GetActorRotation().Yaw,0);
+        const FRotator Goal(-15,GetActorRotation().Yaw,0);
         PC->SetControlRotation(FMath::RInterpTo(Now,Goal,Delta,2.5f));
         }
     }
@@ -398,24 +405,64 @@ void AGoffCar::Tick(float Delta)
     }
 }
 
+// Filter the chassis once for both the possessed pawn and attached riders.
+// The seat and mouse look stay unfiltered. Reset on teleports and rollovers.
+void AGoffCar::UpdateChase(float Delta)
+{
+    const FVector Center = GetMesh()->GetComponentLocation();
+    const double Yaw = GetActorRotation().Yaw;
+    if (Delta <= 0 || bRolloverView || NeedsOutsideView(false) ||
+        FVector::DistSquared(Center,ChaseCenter) > FMath::Square(500.0))
+    {
+        ChaseCenter = Center;
+        FollowYaw = Yaw;
+        return;
+    }
+
+    // Quick planar tracking avoids pulling far behind at speed. Absorb short
+    // suspension kicks but limit height error on sustained grades.
+    FVector Lag = ((ChaseCenter - Center) * FMath::Exp(-14.0 * Delta)).GetClampedToMaxSize2D(85.0);
+    Lag.Z = FMath::Clamp((ChaseCenter.Z - Center.Z) * FMath::Exp(-3.5 * Delta), -35.0, 35.0);
+    ChaseCenter = Center + Lag;
+    FollowYaw = FRotator::NormalizeAxis(Yaw + FMath::FindDeltaAngleDegrees(Yaw,FollowYaw) * FMath::Exp(-6.0 * Delta));
+}
+
 void AGoffCar::ToggleView()
 {
     bSeatView = !bSeatView;
-    Boom->SetUsingAbsoluteLocation(!bSeatView);
-    // Seat view puts the camera at the driver's head, chase view rides behind.
-    Boom->SetRelativeLocation(bSeatView ? SeatPos : FVector(0,0,BoomRest));
-    Boom->TargetArmLength = bSeatView ? 0 : 650;
-    Boom->SocketOffset = bSeatView ? FVector::ZeroVector : FVector(0,0,70);
-    Boom->bEnableCameraLag = !bSeatView;
-    // In the seat the camera is bolted to the car and turns with it, even upside down.
-    Boom->bUsePawnControlRotation = !bSeatView;
-    if (bSeatView) SeatLook = FRotator(-3,0,0);
-    else Boom->SetRelativeRotation(FRotator::ZeroRotator);
+    ApplyCameraMode();
+}
+
+FVector AGoffCar::SeatEye(const AWalker* Rider) const
+{
+    FVector Eye = SeatPos;
+    if (IsPassenger(Rider)) Eye.Y = -Eye.Y;
+    return GetMesh()->GetComponentTransform().TransformPosition(Eye);
+}
+
+void AGoffCar::ApplyCameraMode()
+{
+    const bool bInside = bSeatView && !bRolloverView;
+    Boom->SetUsingAbsoluteLocation(!bInside);
+    Boom->TargetArmLength = bInside ? 0 : 650;
+    Boom->bDoCollisionTest = !bRolloverView;
+    Boom->bUsePawnControlRotation = !bInside;
+    if (bInside)
+    {
+        SeatLook = FRotator(-3,0,0);
+        Boom->SetRelativeLocationAndRotation(SeatPos,SeatLook);
+    }
+    else
+    {
+        Boom->SetWorldLocation(ChasePivot());
+        Boom->SetRelativeRotation(FRotator::ZeroRotator);
+    }
 }
 
 void AGoffCar::BeginPlay()
 {
     Super::BeginPlay();
+    UpdateChase(0);
     Home = GetActorTransform();   // where it was parked, for the return key
 }
 
@@ -433,6 +480,7 @@ void AGoffCar::ServerHome_Implementation()
 {
     RightT = -1; FlippedFor = 0;
     SetActorTransform(Home,false,nullptr,ETeleportType::TeleportPhysics);
+    UpdateChase(0);
     GetMesh()->SetPhysicsLinearVelocity(FVector::ZeroVector);
     GetMesh()->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
 }
@@ -492,7 +540,12 @@ void AGoffCar::Enter(AWalker* Walker)
         if (IsValid(Driver)) { Walker->SetActorEnableCollision(true); Walker->SetSeated(false); Walker->SetActorHiddenInGame(false);
                       Walker->GetCharacterMovement()->SetMovementMode(MOVE_Walking); Walker->Ride = nullptr; return; }
         Driver = Walker;
-        if (GetNetMode() == NM_Standalone) PC->Possess(this);   // single player keeps the chase camera
+        if (GetNetMode() == NM_Standalone)
+        {
+            PC->Possess(this);
+            // Possess resets control rotation after PossessedBy returns.
+            PC->SetControlRotation(FRotator(-15,GetActorRotation().Yaw,0));
+        }
         else
         {
             Walker->AttachToComponent(GetMesh(),FAttachmentTransformRules::SnapToTargetNotIncludingScale);
