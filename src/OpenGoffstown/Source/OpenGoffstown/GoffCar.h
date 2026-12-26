@@ -35,29 +35,29 @@ class AWalker;
 // bones the Chaos simulation drives and the bones the tire meshes ride on.
 struct FCarSpec
 {
-    const TCHAR* Body; const TCHAR* Anim; const TCHAR* Hull; const TCHAR* Glass; const TCHAR* Tire;
+    const TCHAR* Body; const TCHAR* Anim; const TCHAR* Hull; const TCHAR* Tire;
     const TCHAR* PhysBones[4]; const TCHAR* VisBones[4];
     double Scale; FVector Seat; double BoomHeight; double HeadX, HeadZ; float Mass;
     TSubclassOf<UChaosVehicleWheel> Front, Rear;
     double TireYaw;   // left tires; right tires are turned 180 more
-    float Speed = 1.f;   // top-speed factor: taller gearing and less drag
+    bool bCustomAxles = false;
 };
 
 // A drivable off-road car. The player walks up and right-clicks to get in; F or right
 // click gets out. Wheels, engine and suspension are Chaos Vehicles. Input is sent by the
 // driver's machine (the movement component replicates it), enter/exit run on the server.
-UCLASS() class UGoffSportsWheelFront : public UGoffWheelFront
+UCLASS() class UGoffQ5WheelFront : public UGoffWheelFront
 {
     GENERATED_BODY()
 public:
-    UGoffSportsWheelFront();
+    UGoffQ5WheelFront();
 };
 
-UCLASS() class UGoffSportsWheelRear : public UGoffWheelRear
+UCLASS() class UGoffQ5WheelRear : public UGoffWheelRear
 {
     GENERATED_BODY()
 public:
-    UGoffSportsWheelRear();
+    UGoffQ5WheelRear();
 };
 
 UCLASS()
@@ -91,6 +91,7 @@ public:
 private:
     UPROPERTY() TObjectPtr<class UInputMappingContext> Controls;
     UPROPERTY() TObjectPtr<class UStaticMeshComponent> Hull;
+    UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> CustomTires;
     UPROPERTY() TObjectPtr<class USpringArmComponent> Boom;
     UPROPERTY() TObjectPtr<class UCameraComponent> Eyes;
     UPROPERTY() TArray<TObjectPtr<class USpotLightComponent>> Lamps;
@@ -125,11 +126,11 @@ private:
     UFUNCTION(Server,Reliable) void ServerLamps(bool On);
 };
 
-// Epic's sports car from the Vehicle template.
+// Silver 2019 Q5 on the template Chaos chassis.
 UCLASS()
-class AGoffSportsCar : public AGoffCar
+class AGoffQ5 : public AGoffCar
 {
     GENERATED_BODY()
 public:
-    AGoffSportsCar(const FObjectInitializer& Init);
+    AGoffQ5(const FObjectInitializer& Init);
 };

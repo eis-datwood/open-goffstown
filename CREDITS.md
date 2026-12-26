@@ -13,3 +13,7 @@ repository (it is git-ignored). It is included in packaged game builds under eac
 | Forest Mulch (mulch bed texture) | Fab, Quixel Megascans | Fab Standard License | Ship only inside the built game, never as loose files |
 
 Map data: Town of Goffstown GIS and NH GIS layers. House appearance references are private and not redistributed.
+
+## Vehicles
+
+The silver Q5 body and wheel are original project meshes. Dimensions come from the [2019 US Audi Q5 brochure](https://www.auto-brochures.com/makes/Audi/Q5/Audi_US%20Q5_2019.pdf#page=10). Audi and the four rings are trademarks of Audi AG. The vehicle uses the SportsCar skeleton, animation and physics assets from Epic Games' Unreal Engine Vehicle template.

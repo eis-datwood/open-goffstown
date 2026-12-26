@@ -81,7 +81,7 @@ void AExplorationMode::StartPlay()
         GetWorld()->SpawnActor<AYardPlanting>(FVector::ZeroVector,FRotator::ZeroRotator);
         GetWorld()->SpawnActor<APowerLines>(FVector::ZeroVector,FRotator::ZeroRotator);
         GetWorld()->SpawnActor<ATransmissionLine>(FVector::ZeroVector,FRotator::ZeroRotator);
-        // The sports car sits at the foot of the driveway of 62 Alene Lane beside the garage, nose toward the road.
+        // The silver Q5 sits at the foot of the driveway of 62 Alene Lane beside the garage, nose toward the road.
         {
             // Measured in the game by standing at the car's nose and typing GoffPos.
             const FVector Spot(7412,4290,3199);
@@ -97,9 +97,9 @@ void AExplorationMode::StartPlay()
             {
                 FActorSpawnParameters Params;
                 Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
-                GetWorld()->SpawnActor<AGoffSportsCar>(FVector(Spot.X,Spot.Y,Low + 90),FRotator(0,181.5,0),Params);
+                GetWorld()->SpawnActor<AGoffQ5>(FVector(Spot.X,Spot.Y,Low + 90),FRotator(0,181.5,0),Params);
             }
-            else UE_LOG(LogTemp,Warning,TEXT("Sports car spot has no ground"));
+            else UE_LOG(LogTemp,Warning,TEXT("Q5 spot has no ground"));
         }
         // The off-road car waits on Alene Lane beside the 62 mailbox, facing along the road.
         {

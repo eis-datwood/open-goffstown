@@ -56,29 +56,34 @@ namespace
 {
     FCarSpec Buggy()
     {
-        return {BodyPath,AnimPath,TEXT("/Game/Vehicles/OffroadCar/SM_Offroad_Body.SM_Offroad_Body"),nullptr,
+        return {BodyPath,AnimPath,TEXT("/Game/Vehicles/OffroadCar/SM_Offroad_Body.SM_Offroad_Body"),
                 TEXT("/Game/Vehicles/OffroadCar/SM_Offroad_Tire.SM_Offroad_Tire"),
                 {TEXT("PhysWheel_FL"),TEXT("PhysWheel_FR"),TEXT("PhysWheel_BL"),TEXT("PhysWheel_BR")},
                 {TEXT("VisWheel_FL"),TEXT("VisWheel_FR"),TEXT("VisWheel_BL"),TEXT("VisWheel_BR")},
                 .75,FVector(-10,-35,185),150,230,60,1700,UGoffWheelFront::StaticClass(),UGoffWheelRear::StaticClass(),0};
     }
-    FCarSpec Sports()
+    FVector Q5Hub(int32 Index)
+    {
+        // Wheelbase 282 cm, track 160 cm. Rig origin is 11 cm above the road.
+        return FVector(Index < 2 ? 141 : -141, Index % 2 ? 80 : -80, 25);
+    }
+
+    FCarSpec Q5()
     {
         return {TEXT("/Game/Vehicles/SportsCar/SKM_SportsCar.SKM_SportsCar"),
                 TEXT("/Game/Vehicles/SportsCar/ABP_SportsCar.ABP_SportsCar_C"),
-                TEXT("/Game/Vehicles/SportsCar/SM_SportsCar.SM_SportsCar"),
-                TEXT("/Game/Vehicles/SportsCar/SM_SportsCar_Glass.SM_SportsCar_Glass"),
-                TEXT("/Game/Vehicles/SportsCar/SM_SportsCar_Wheel.SM_SportsCar_Wheel"),
+                TEXT("/Game/Vehicles/Q5/SM_Q5.SM_Q5"),
+                TEXT("/Game/Vehicles/Q5/SM_Q5Wheel.SM_Q5Wheel"),
                 {TEXT("Phys_Wheel_FL"),TEXT("Phys_Wheel_FR"),TEXT("Phys_Wheel_BL"),TEXT("Phys_Wheel_BR")},
                 {TEXT("Phys_Wheel_FL"),TEXT("Phys_Wheel_FR"),TEXT("Phys_Wheel_BL"),TEXT("Phys_Wheel_BR")},
-                1.0,FVector(30,-25,130),70,210,50,1500,UGoffSportsWheelFront::StaticClass(),UGoffSportsWheelRear::StaticClass(),90,2.3f};
+                1.0,FVector(30,-37,122),118,238,66,1850,UGoffQ5WheelFront::StaticClass(),UGoffQ5WheelRear::StaticClass(),0,true};
     }
 }
 
-UGoffSportsWheelFront::UGoffSportsWheelFront() { WheelRadius = 34; WheelWidth = 24; SuspensionMaxRaise = 8; SuspensionMaxDrop = 10; SpringRate = 140; }
-UGoffSportsWheelRear::UGoffSportsWheelRear() { WheelRadius = 34; WheelWidth = 26; SuspensionMaxRaise = 8; SuspensionMaxDrop = 10; SpringRate = 140; }
+UGoffQ5WheelFront::UGoffQ5WheelFront() { WheelRadius = 36; WheelWidth = 24; SuspensionMaxRaise = 8; SuspensionMaxDrop = 10; SpringRate = 140; }
+UGoffQ5WheelRear::UGoffQ5WheelRear() { WheelRadius = 36; WheelWidth = 24; SuspensionMaxRaise = 8; SuspensionMaxDrop = 10; SpringRate = 140; }
 
-AGoffSportsCar::AGoffSportsCar(const FObjectInitializer& Init) : Super(Init,Sports()) {}
+AGoffQ5::AGoffQ5(const FObjectInitializer& Init) : Super(Init,Q5()) {}
 AGoffCar::AGoffCar(const FObjectInitializer& Init) : AGoffCar(Init,Buggy()) {}
 
 AGoffCar::AGoffCar(const FObjectInitializer& Init, const FCarSpec& Spec) : Super(Init.SetDefaultSubobjectClass<UGoffVehicleMovement>(AWheeledVehiclePawn::VehicleMovementComponentName))
@@ -93,13 +98,11 @@ AGoffCar::AGoffCar(const FObjectInitializer& Init, const FCarSpec& Spec) : Super
     Hull->SetupAttachment(GetMesh());
     Hull->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     if (Shell.Succeeded()) Hull->SetStaticMesh(Shell.Object);
-    if (Spec.Glass)
+    if (Spec.bCustomAxles)
     {
-        ConstructorHelpers::FObjectFinder<UStaticMesh> Panes(Spec.Glass);
-        auto* Windows = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Windows"));
-        Windows->SetupAttachment(GetMesh());
-        Windows->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-        if (Panes.Succeeded()) Windows->SetStaticMesh(Panes.Object);
+        // Keep the donor physics bodies, hiding the template suspension geometry.
+        GetMesh()->SetVisibility(false, false);
+        Hull->SetRelativeLocation(FVector(0,0,-11));
     }
     // Epic's buggy is nearly 3 m wide, so it is scaled to fit Alene Lane.
     GetMesh()->SetRelativeScale3D(FVector(Spec.Scale));
@@ -112,7 +115,13 @@ AGoffCar::AGoffCar(const FObjectInitializer& Init, const FCarSpec& Spec) : Super
     for (int32 I=0;I<4;++I)
     {
         auto* Rubber = CreateDefaultSubobject<UStaticMeshComponent>(*FString::Printf(TEXT("Tire%d"),I));
-        Rubber->SetupAttachment(GetMesh(),Visual[I]);
+        if (Spec.bCustomAxles)
+        {
+            Rubber->SetupAttachment(GetMesh());
+            Rubber->SetRelativeLocation(Q5Hub(I));
+            CustomTires.Add(Rubber);
+        }
+        else Rubber->SetupAttachment(GetMesh(),Visual[I]);
         Rubber->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         Rubber->SetRelativeRotation(FRotator(0,Spec.TireYaw + (I % 2 ? 180 : 0),0));
         if (Tire.Succeeded()) Rubber->SetStaticMesh(Tire.Object);
@@ -130,6 +139,11 @@ AGoffCar::AGoffCar(const FObjectInitializer& Init, const FCarSpec& Spec) : Super
     for (int32 I=0;I<4;++I)
     {
         Move->WheelSetups[I].BoneName = Bones[I];
+        if (Spec.bCustomAxles && Body.Succeeded())
+        {
+            const FVector Rest = Body.Object->GetComposedRefPoseMatrix(Bones[I]).GetOrigin();
+            Move->WheelSetups[I].AdditionalOffset = Q5Hub(I) - Rest;
+        }
         Move->WheelSetups[I].WheelClass = I < 2 ? Spec.Front : Spec.Rear;
     }
     Move->DifferentialSetup.DifferentialType = EVehicleDifferential::AllWheelDrive;
@@ -143,9 +157,9 @@ AGoffCar::AGoffCar(const FObjectInitializer& Init, const FCarSpec& Spec) : Super
     Move->EngineSetup.EngineRevUpMOI = 1.5f;
     Move->bReverseAsBrake = true;
     Move->Mass = Spec.Mass;
-    Move->DragCoefficient = .4f/Spec.Speed;
-    Move->TransmissionSetup.FinalRatio = 4.f/Spec.Speed;   // taller gearing = higher top speed
-    Move->EngineSetup.MaxTorque *= FMath::Sqrt(Spec.Speed); // keeps some pull despite the taller gears
+    Move->DragCoefficient = Spec.bCustomAxles ? .32f : .4f;
+    Move->TransmissionSetup.FinalRatio = 4.f;
+    if (Spec.bCustomAxles) Move->EngineSetup.MaxTorque = 370.f;
     // Steady handling: more drive to the front, steering that eases off with speed.
     Move->DifferentialSetup.FrontRearSplit = .4f;
     FRichCurve* Lock = Move->SteeringSetup.SteeringCurve.GetRichCurve();
@@ -290,6 +304,19 @@ void AGoffCar::Drive(int32 Which,bool Down)
 void AGoffCar::Tick(float Delta)
 {
     Super::Tick(Delta);
+    // Bone animation only accounts for suspension travel, not the axle offsets.
+    if (!CustomTires.IsEmpty() && GetNetMode() != NM_DedicatedServer)
+    {
+        const auto* Vehicle = CastChecked<UChaosWheeledVehicleMovementComponent>(GetVehicleMovement());
+        for (int32 I=0; I<CustomTires.Num() && I<Vehicle->Wheels.Num(); ++I)
+        {
+            if (const UChaosVehicleWheel* Wheel = Vehicle->Wheels[I])
+            {
+                const FVector Hub = Q5Hub(I) - Wheel->GetSuspensionAxis() * Wheel->GetSuspensionOffset();
+                CustomTires[I]->SetRelativeLocationAndRotation(Hub, FRotator(Wheel->GetRotationAngle(),Wheel->GetSteerAngle(),0));
+            }
+        }
+    }
     // Only the machine that is driving sets the inputs. The engine sends them to the server,
     // and the server must not overwrite them with its own idle zeros.
     if (IsLocallyControlled() || (HasAuthority() && Driver && !GetController()))
