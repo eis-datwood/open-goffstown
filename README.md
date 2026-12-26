@@ -2,7 +2,7 @@
 
 Explore Goffstown, New Hampshire, starting on Alene Lane. The goal is a downloadable game that works independently and can join a shared world.
 
-[Project plan](docs/plan.md) · [HTML changelog](docs/changelog/index.html) · [GIS workflow](gis/README.md)
+[Project plan](docs/plan.md) · [HTML changelog](docs/changelog/index.html) · [GIS workflow](gis/README.md) � [Blender guide](docs/blender.md)
 
 ## Open the project on Windows
 
@@ -36,6 +36,7 @@ Building 6040 changes from a shell to a two-story prototype during Play. Its lay
 | `src/OpenGoffstown/Config` | Project settings and default maps |
 | `src/OpenGoffstown/Content/OpenGoffstown` | Maps, Blueprints, UI and environment art |
 | `gis/` | Dataset register and instructions for preparing local inputs |
+| `blender/` | Blender sources, generator scripts and exported meshes for architecture. See [docs/blender.md](docs/blender.md) |
 | `docs/changelog/` | Open index.html locally. Add dated entries at the top and store screenshots in images/ |
 | `Local/` | Ignored personal notes and plans. Create Local/Ideas.md on fresh clones |
 | `dist/` | Ignored packaged builds |

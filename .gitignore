@@ -110,3 +110,10 @@ DerivedDataCache/*
 /launcher/**/bin/
 /launcher/**/obj/
 /src/**/Build/Windows/FileOpenOrder/
+
+# Blender backups and caches
+*.blend1
+*.blend2
+*.blend@
+/blender/**/__pycache__/
+/blender/**/cache/

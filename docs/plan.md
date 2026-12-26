@@ -93,3 +93,37 @@ Keep hand-authored interiors and entrances separate from generated footprints so
 ### Foliage at town scale
 - Done: the three tree meshes are Nanite. The woodland draws as one instanced batch per species from `gis/trees.py`, and hand-placed yard trees plant into the same batches (`AForest::Plant`).
 - Open, in order: (1) trunk collision proxies instead of triangle collision on every instance; (2) build the instance lists offline and load them without a ground trace per tree; (3) split the town into World Partition cells so only nearby trees load; (4) PCG or the Procedural Vegetation Editor for more species and understory; (5) test Nanite foliage on a few trees once its status in 5.8 is confirmed.
+
+### Architecture pipeline: Blender and Unreal
+Decision: Blender is the tool for architectural modeling, Unreal assembles the town and makes it playable. Blender 5.3 is installed on the dev machine.
+
+| Blender | Unreal Engine |
+|---|---|
+| House exteriors and interiors | Geographic placement from GIS |
+| Roofs, siding, trim, windows, door frames | Terrain and landscaping |
+| Porches, decks, stairs, architectural detail | Interactive doors and windows, light switches, lighting |
+| UV mapping | Materials, weather, collision and gameplay |
+
+Three levels of detail per house:
+1. Background houses: generated GIS shells (what the town has now).
+2. Detailed houses: Blender-modeled exteriors. Until a house gets one, its procedural `AColonialHouse` exterior (driven by `gis/colonials.py` and `gis/house-looks.csv`) stays in the game.
+3. Enterable houses: Blender-modeled exteriors and interiors with Unreal interactions. The 62 Alene Lane prototype (Building 6040) is first.
+
+Working rules:
+- A modular library in Blender: walls (clapboard, vinyl, brick, drywall), roofs (gable, hip, dormer, shingle), windows (double-hung, bay, casement), doors (exterior, interior, sliding, garage), details (shutters, gutters, foundations, railings, chimneys). Houses are assembled from it so modeling work is reused.
+- Keep the GIS footprint, orientation and the look table as the input. A Blender Python generator reads them, so a house is parameters plus hand-made exceptions. Run it headless (`blender -b -P`) so a build is repeatable.
+- Real units: 1 Blender unit is 1 meter, exported at 100 for Unreal centimeters. Doors, windows and anything that moves are separate objects with their pivot on the hinge, named so Unreal can bind interactions by name.
+- Sources (`.blend`, generator scripts) live in the repository; `.blend` and `.fbx` are already Git LFS types. Exported meshes import through a commandlet like the other assets, as Nanite static meshes. Materials are shared Unreal materials, not per-house.
+- Reference photos stay private. Only colors and features go in `gis/house-looks.csv`.
+
+Repository layout (details and rules in [blender.md](blender.md)):
+- `blender/library/` shared parts, `blender/houses/<number>-<street>/` one folder per house (`house.blend`, `house.json`, `README.md`), `blender/scripts/` headless Blender Python, `blender/exports/` generated FBX files committed so the game rebuilds without Blender.
+- `src/OpenGoffstown/Content/OpenGoffstown/Buildings/<number>-<street>/` imported house meshes, `Materials/Architecture/` shared materials.
+- The `.blend` and the scripts are the source of truth. Work done through a live Blender session (including an MCP server driven by any LLM) must be saved into these folders. `.blend`, `.fbx` and `.glb` are Git LFS files.
+
+Order of work:
+1. Model Building 6040 to real dimensions in Blender.
+2. Separate the moving parts (doors) and import into Unreal.
+3. Apply shared materials, connect the existing door and light switch interactions.
+4. Place it from the GIS coordinates and compare it with the current procedural version.
+5. Measure the time per house, then decide how many procedural exteriors to replace and in what order. Do not remove the procedural houses until their replacement is in.
