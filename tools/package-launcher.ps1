@@ -9,7 +9,7 @@ $project = Join-Path $root 'launcher\GoffLauncher\GoffLauncher.csproj'
 $version = (Select-String -Path $project -Pattern '<Version>([^<]+)</Version>').Matches[0].Groups[1].Value
 $stage = Join-Path $root 'dist\launcher-publish'
 $out = Join-Path $root 'dist\launcher'
-Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item $stage,$out -Recurse -Force -ErrorAction SilentlyContinue
 dotnet publish $project -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o $stage
 if ($LASTEXITCODE) { throw 'publish failed' }
 $icon = Join-Path $root 'src\OpenGoffstown\Build\Windows\Application.ico'
