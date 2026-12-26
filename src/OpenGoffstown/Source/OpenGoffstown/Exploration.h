@@ -32,6 +32,7 @@ class AWalker : public ACharacter
     GENERATED_BODY()
 public:
     AWalker();
+    virtual void CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult) override;
     virtual void BeginPlay() override;
     virtual void Tick(float Delta) override;
     virtual void SetupPlayerInputComponent(UInputComponent* Input) override;

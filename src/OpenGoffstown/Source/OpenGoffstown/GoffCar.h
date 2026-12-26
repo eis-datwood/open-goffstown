@@ -85,6 +85,13 @@ public:
     // the server alone runs the car, so every screen shows the same car.
     bool IsDriver(const AWalker* Walker) const { return Driver == Walker; }
     bool IsPassenger(const AWalker* Walker) const { return Passenger == Walker; }
+    FVector ChasePivot() const { return ChaseCenter + FVector(0,0,BoomRest); }
+    double ChaseYaw() const { return FollowYaw; }
+    FVector SeatEye(const AWalker* Rider) const;
+    bool NeedsOutsideView(bool AlreadyOutside) const
+    {
+        return GetActorUpVector().Z < (AlreadyOutside ? .5 : .25);
+    }
     // Server: a rider pressed unstick (0), return home (1) or lights (2).
     void NetCommand(int32 Which);
     void NetDrive(float InGas,float InBrake,float InSteer,bool InHand) { Gas = InGas; Brake = InBrake; Steer = InSteer; bHand = InHand; }
@@ -100,13 +107,18 @@ private:
     UPROPERTY(ReplicatedUsing=ApplyLamps) bool bLamps = false;
     float Gas = 0, Brake = 0, Steer = 0, SteerNow = 0;
     bool bHand = false;
-    bool bSeatView = false;
+    bool bSeatView = false; // requested view survives a rollover
+    bool bRolloverView = false;
+    void ApplyCameraMode();
     double BoardedAt = -10;      // server time of the last entry, so a click cannot also leave
     double LocalBoardedAt = -10; // the same on the riding client
     virtual void PawnClientRestart() override;
     FRotator SeatLook = FRotator(-3,0,0);   // where the driver is looking, relative to the car
     FVector SeatPos = FVector(-10,-35,185);
     double BoomRest = 150;
+    FVector ChaseCenter = FVector::ZeroVector;
+    double FollowYaw = 0;
+    void UpdateChase(float Delta);
     double LastLook = 0;
     float FlippedFor = 0, RightT = -1;
     FQuat RightFrom = FQuat::Identity;

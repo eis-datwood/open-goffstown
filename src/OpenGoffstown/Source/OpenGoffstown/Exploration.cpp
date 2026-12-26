@@ -520,6 +520,12 @@ void AWalker::FlipLook()
 void AWalker::TogglePerspective()
 {
     bThirdPerson = !bThirdPerson;
+    if (bCarCam || bTumbling)
+    {
+        if (bCarCam && Controller) Controller->SetControlRotation(FRotator(bThirdPerson ? -16 : -3,0,0));
+        ApplyView();
+        return;
+    }
     Boom->TargetArmLength = bThirdPerson ? 260 : 0;
     Boom->SocketOffset = bThirdPerson ? FVector(0,40,25) : FVector(26,0,0);
     ApplyView();
@@ -542,6 +548,8 @@ void AWalker::ServerRun_Implementation(bool Running) { GetCharacterMovement()->M
 
 void AWalker::ApplySeated()
 {
+    // Never turn the attached capsule with world-space look input during a flip.
+    bUseControllerRotationYaw = !bSeated;
     GetCapsuleComponent()->SetCollisionEnabled(bSeated ? ECollisionEnabled::NoCollision : ECollisionEnabled::QueryAndPhysics);
     // Seated, the walker is carried by the car. Its own movement must not run at all: on the
     // joined machine it keeps sending moves the server disagrees with, and the corrections
@@ -651,7 +659,7 @@ void AWalker::SendDrive()
         const double Time = GetWorld()->GetTimeSeconds();
         if (FMath::Abs(Dx) + FMath::Abs(Dy) > .01f) LastLookAt = Time;
         if (Time - LastLookAt > 1.2 && Car->SpeedKmh() > 2)
-            PC->SetControlRotation(FMath::RInterpTo(PC->GetControlRotation(),FRotator(-3,0,0),GetWorld()->GetDeltaSeconds(),2.5f));   // car-relative
+            PC->SetControlRotation(FMath::RInterpTo(PC->GetControlRotation(),FRotator(bThirdPerson ? -16 : -3,0,0),GetWorld()->GetDeltaSeconds(),2.5f));   // car-relative
     }
     if (!Car->IsDriver(this)) return;   // passengers only look around
     using GoffSettings::EBind;
@@ -678,48 +686,67 @@ void AWalker::ServerDriveState_Implementation(float Gas,float Brake,float Steer,
     if (auto* Car = Cast<AGoffCar>(GetAttachParentActor()); Car && Car->IsDriver(this)) Car->NetDrive(Gas,Brake,Steer,Hand);
 }
 
+void AWalker::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
+{
+    Super::CalcCamera(DeltaTime,OutResult);
+    if (!bSeated || !bCarCam || bThirdPerson || !Controller) return;
+    if (const auto* Car = Cast<AGoffCar>(GetAttachParentActor()))
+    {
+        // Resolve the seat after physics. A capsule rotated during recovery
+        // can otherwise put its local eye offset below the dashboard.
+        OutResult.Location = Car->SeatEye(this);
+        OutResult.Rotation = (Car->GetActorQuat() * Controller->GetControlRotation().Quaternion()).Rotator();
+    }
+}
+
 void AWalker::Tick(float Delta)
 {
     Super::Tick(Delta);
-    // Seated in a car, the view is measured in the car's own frame, so it rolls with the car
-    // (and a flipped car shows the cabin upside down) instead of hanging in the world.
     {
         auto* Car = Cast<AGoffCar>(GetAttachParentActor());
         auto* PC = Cast<APlayerController>(Controller);
         const bool bSeatedHere = Car && bSeated && PC && IsLocallyControlled();
         // On its side or roof the cabin view is useless, so watch from outside until it is upright.
-        const double Up = Car ? Car->GetActorUpVector().Z : 1.;
         const bool bWasTumbling = bTumbling;
-        bTumbling = bSeatedHere && (bTumbling ? Up < .5 : Up < .25);
+        bTumbling = bSeatedHere && Car->NeedsOutsideView(bTumbling);
         const bool bWant = bSeatedHere && !bTumbling;
-        if (bTumbling != bWasTumbling)
+        // Riders keep their own camera. Start the chase probe above the roof
+        // so it cannot retract against the vehicle enclosing the player.
+        if (bSeatedHere)
         {
-            Boom->TargetArmLength = bTumbling ? 520 : (bThirdPerson ? 260 : 0);
-            Boom->SocketOffset = bTumbling ? FVector(0,0,0) : (bThirdPerson ? FVector(0,40,25) : FVector(26,0,0));
+            const bool bOutside = bTumbling || bThirdPerson;
+            Boom->SetUsingAbsoluteLocation(bOutside);
+            Boom->TargetArmLength = bOutside ? 650 : 0;
+            Boom->SocketOffset = FVector::ZeroVector;
             Boom->bDoCollisionTest = !bTumbling;
-            Boom->SetUsingAbsoluteLocation(bTumbling);
-            if (bTumbling && PC) PC->SetControlRotation(FRotator(-20,Car->GetActorRotation().Yaw,0));
-            if (!bTumbling) Boom->SetRelativeLocation(FVector(0,0,BaseEyeHeight));
+            if (bOutside) Boom->SetWorldLocation(Car->ChasePivot());
+            else Boom->SetRelativeLocation(FVector(0,0,70)); // inverse of AGoffCar::Enter seat offset
         }
-        // Rolled: orbit the car's middle, well above the ground, not the seat lying on the grass.
-        if (bTumbling)
+        else if (bCarCam || bWasTumbling)
         {
-            Boom->TargetArmLength = 650; Boom->SocketOffset = FVector::ZeroVector; Boom->bDoCollisionTest = false;
-            Boom->SetWorldLocation(Car->GetActorLocation() + FVector(0,0,150));
+            Boom->SetUsingAbsoluteLocation(false);
+            Boom->SetRelativeLocation(FVector(0,0,BaseEyeHeight));
+            Boom->TargetArmLength = bThirdPerson ? 260 : 0;
+            Boom->SocketOffset = bThirdPerson ? FVector(0,40,25) : FVector(26,0,0);
+            Boom->bDoCollisionTest = true;
         }
         if (bWant != bCarCam)
         {
             bCarCam = bWant;
             Boom->bUsePawnControlRotation = !bWant;
             Boom->SetUsingAbsoluteRotation(bWant);
-            bUseControllerRotationYaw = !bWant;   // the body must not also turn with the mouse inside the car
             // Read the car's pose only after the car has updated this frame (no one-frame lag).
             if (bWant) AddTickPrerequisiteActor(Car);
             else if (LastCar.IsValid()) RemoveTickPrerequisiteActor(LastCar.Get());
             LastCar = bWant ? Car : nullptr;
-            if (PC) PC->SetControlRotation(bWant ? FRotator(-3,0,0) : FRotator(-12,Car ? Car->GetActorRotation().Yaw : GetActorRotation().Yaw,0));
+            if (PC) PC->SetControlRotation(bWant ? FRotator(bThirdPerson ? -16 : -3,0,0) : FRotator(-12,Car ? Car->GetActorRotation().Yaw : GetActorRotation().Yaw,0));
         }
-        if (bCarCam) Boom->SetWorldRotation(Car->GetActorQuat() * FQuat(PC->GetControlRotation()));
+        if (bCarCam)
+        {
+            // Chase follows heading only. Keep suspension pitch and banking in the cabin.
+            const FQuat Frame = bThirdPerson ? FRotator(0,Car->ChaseYaw(),0).Quaternion() : Car->GetActorQuat();
+            Boom->SetWorldRotation(Frame * PC->GetControlRotation().Quaternion());
+        }
     }
     // A walker is always upright. After stepping out of a rolled car it can keep the car's tilt.
     if (!bSeated && !GetAttachParentActor())
@@ -757,7 +784,7 @@ void AWalker::Tick(float Delta)
     // The capsule shrinks from 90 to 55 half height, so the eye drops to match.
     FVector Eye = Boom->GetRelativeLocation();
     Eye.Z = FMath::FInterpTo(Eye.Z,bIsCrouched ? 47.f : BaseEyeHeight,Delta,12.f);
-    if (!bTumbling) Boom->SetRelativeLocation(Eye);
+    if (!bTumbling && !bCarCam) Boom->SetRelativeLocation(Eye);
 
     if (IsLocallyControlled())
     {

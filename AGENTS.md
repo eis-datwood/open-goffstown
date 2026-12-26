@@ -4,7 +4,7 @@ Instructions for anyone, human or tool, changing this repository.
 
 ## Workflow: every change goes through a branch and a pull request
 
-- Never commit or push directly to `main`. Start every piece of work on a new branch from an up to date `main`, push the branch, open a pull request against `main`, and merge through the pull request.
+- Never commit or push directly to `main`. Start from an up-to-date `main` on a new branch. Ask the user before opening a pull request against `main`. Ask separately before merging it. Wait for explicit approval at each step.
 - Branch names say what they are: `feature/<topic>`, `fix/<topic>`, `docs/<topic>`, `house/<number>-<street>`.
 - One topic per branch. Do not force-push or rewrite history on `main`.
 - Commit messages and pull request text describe the change and why. Do not add tool or author attribution lines (no `Co-Authored-By` trailers, no "generated with" lines) and do not name any AI tool.
@@ -28,10 +28,28 @@ Instructions for anyone, human or tool, changing this repository.
 
 ## Build and check
 
+- When the user tests `dist/client/Windows/OpenGoffstown.exe`, rebuild with `tools/package.ps1` after the final code or asset import. Editor builds and imports leave the existing package unchanged. Verify the packaged assets in the IoStore listing and report which build was tested.
+- For driving camera changes, test both `AGoffCar` (solo driver) and `AWalker` (network driver and passenger). Attach cameras to the spring arm socket, keep the chase probe clear of the vehicle and check the wheel from the actual seat. Toggle both ways while parked and moving, then exit and check walking. Check vehicle paint in Unreal daylight as well as the Blender preview. See `docs/plan.md` for the Q5 checks.
+
 - Editor build: `Build.bat OpenGoffstownEditor Win64 Development <path to OpenGoffstown.uproject> -WaitMutex -NoHotReload` (the editor must be closed for header changes).
 - Package the game: `tools/package.ps1`. It fails if key assets are missing from the package.
 - Headless asset step (materials, cook list, placeholder tree tags): `UnrealEditor-Cmd.exe <uproject> -run=AuroraMaterial -unattended -nop4 -AllowCommandletRendering`.
 - Launcher: `tools/package-launcher.ps1`. Game release: `tools/goff_release.py` (needs the GitHub CLI). The version comes from `VERSION`. Publishing a release or a tag is announced to the owner first.
+
+### Rollover regression
+
+- After changing vehicle cameras, seat transforms, possession, or recovery, build the editor and run `tools/test-rollover.ps1` on a machine with AleneTown. Check all ten samples for each of solo driver, listen host and passenger. The final sample checks camera bounce and horizon roll over a sudden rise. Keep chase smoothing separate from the seat transform.
+- Measure the final camera in chassis space. Resolve the eye from the vehicle seat after physics. A player capsule can rotate during a flip, leaving its local eye offset inside the chassis even after switching views. Keep controller yaw off while seated, including the outside recovery view. Preserve the requested perspective across recovery.
+- Also check a joined client when available. Roll onto the roof, right the vehicle with R, switch to chase and back with V, then repeat with automatic recovery. Verify forward visibility over the wheel, a level horizon, correct seat side, and normal walking after exit.
+
+## Blender background saves
+
+- Use absolute project output paths. Run background saves with a temporary working directory as in `blender/scripts/q5.py`. When Blender cannot write its user cache on Windows, it can create garbled directory names containing `.thumbnails` in the working directory. Check for unexpected folders after a run. Never delete files based on their names or character set alone.
+
+## Game release checks
+
+- Inspect the generated manifest before publication. Exclude runtime Saved folders, logs, crash dumps, local settings and debug symbols. Confirm the compiled version and manifest match VERSION.
+- Test launcher updates only in an isolated install folder. Launcher 1.0.0 removes files missing from the new manifest. Keep player backups outside the install folder.
 
 ## Documents to keep current
 

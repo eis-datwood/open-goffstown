@@ -83,6 +83,11 @@ def main():
         files, fresh = [], 0
         for path in sorted(p for p in folder.rglob("*") if p.is_file()):
             rel = path.relative_to(folder).as_posix()
+            # Local play creates logs, settings, crash reports and saves alongside the game.
+            if "saved" in rel.lower().split("/") or path.suffix.lower() in {".pdb", ".log", ".dmp"}:
+                continue
+            if path.name.startswith("Manifest_") and path.suffix == ".txt":
+                continue
             chunks = []
             with open(path, "rb") as f:
                 while data := f.read(CHUNK):
