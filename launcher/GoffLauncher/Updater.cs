@@ -7,7 +7,7 @@ using System.Text.Json.Serialization;
 
 namespace GoffLauncher;
 
-// The manifest written by tools/goff_release.py: every file is cut into 4 MiB chunks named by SHA-256,
+// The manifest written by tools/goff_release.py: files are cut into chunks named by SHA-256,
 // and each chunk says where it sits inside a release asset ("pack"), so it can be fetched with a range request.
 public sealed class ChunkLoc
 {
@@ -25,6 +25,7 @@ public sealed class Chunk
 }
 public sealed class ManifestFile
 {
+    [JsonPropertyName("layout")] public string? Layout { get; set; }
     [JsonPropertyName("path")] public string Path { get; set; } = "";
     [JsonPropertyName("size")] public long Size { get; set; }
     [JsonPropertyName("chunks")] public List<Chunk> Chunks { get; set; } = new();
@@ -92,27 +93,69 @@ public sealed class Updater
 
     static string Hex(ReadOnlySpan<byte> data) => Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
 
-    // What a file already holds, chunk by chunk, so unchanged parts are kept.
-    static bool[] Matching(string path, ManifestFile fe)
+    // Mirrors file_chunks in goff_release.py. Keep one MiB of lookahead.
+    static Dictionary<string, long> IndexArchive(Stream input, CancellationToken ct)
     {
-        var ok = new bool[fe.Chunks.Count];
-        if (!File.Exists(path)) return ok;
-        try
+        var index = new Dictionary<string, long>();
+        var buffer = new byte[4 << 20];
+        int count = 0;
+        long offset = 0;
+        while (true)
         {
-            using var f = File.OpenRead(path);
-            var buf = new byte[4 * 1024 * 1024];
-            for (int i = 0; i < fe.Chunks.Count; ++i)
+            count += input.ReadAtLeast(buffer.AsSpan(count), buffer.Length - count, false);
+            if (count == 0) return index;
+            int start = 0;
+            while (start < count && (count < buffer.Length || count - start >= 1 << 20))
             {
-                int n = fe.Chunks[i].Size;
-                if (buf.Length < n) buf = new byte[n];
-                int got = 0;
-                while (got < n) { int r = f.Read(buf, got, n - got); if (r <= 0) break; got += r; }
-                ok[i] = got == n && Hex(buf.AsSpan(0, n)) == fe.Chunks[i].Hash;
-                if (got < n) break;
+                ct.ThrowIfCancellationRequested();
+                int end = Math.Min(count, start + (1 << 20));
+                int pos = start + 65536;
+                while (pos + 2 < end)
+                {
+                    int next = buffer.AsSpan(pos, end - pos - 2).IndexOf((byte)0xab);
+                    if (next < 0) break;
+                    pos += next;
+                    if (buffer[pos + 1] == 0xcd && buffer[pos + 2] < 64)
+                    {
+                        end = pos + 3;
+                        break;
+                    }
+                    pos++;
+                }
+                index.TryAdd(Hex(buffer.AsSpan(start, end - start)), offset + start);
+                start = end;
             }
+            offset += start;
+            count -= start;
+            Buffer.BlockCopy(buffer, start, buffer, 0, count);
         }
-        catch (IOException) { }
-        return ok;
+    }
+
+    static long[] Matching(string path, ManifestFile fe, CancellationToken ct)
+    {
+        var offsets = Enumerable.Repeat(-1L, fe.Chunks.Count).ToArray();
+        if (!File.Exists(path)) return offsets;
+        using var f = File.OpenRead(path);
+        var buffer = new byte[fe.Chunks.Count == 0 ? 0 : fe.Chunks.Max(c => c.Size)];
+        bool shifted = false;
+        for (int i = 0; i < offsets.Length; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var c = fe.Chunks[i];
+            var data = buffer.AsSpan(0, c.Size);
+            long at = f.Position;
+            if (f.ReadAtLeast(data, c.Size, false) == c.Size && Hex(data) == c.Hash)
+                offsets[i] = at;
+            else if (fe.Layout == "archive-v1") { shifted = true; break; }
+        }
+        if (shifted)
+        {
+            f.Position = 0;
+            var index = IndexArchive(f, ct);
+            for (int i = 0; i < offsets.Length; i++)
+                if (offsets[i] < 0) offsets[i] = index.GetValueOrDefault(fe.Chunks[i].Hash, -1L);
+        }
+        return offsets;
     }
 
     // Brings the install folder to the release. Returns bytes downloaded.
@@ -121,20 +164,26 @@ public sealed class Updater
         var man = release.Manifest;
         Directory.CreateDirectory(_dest);
         progress.Report((0, "Checking installed files..."));
-        var plan = new List<(ManifestFile File, bool[] Have)>();
+        var plan = new List<(ManifestFile File, long[] Have)>();
         long total = 0;
         int done = 0;
         foreach (var fe in man.Files)
         {
             ct.ThrowIfCancellationRequested();
             var path = Path.Combine(_dest, fe.Path.Replace('/', Path.DirectorySeparatorChar));
-            var have = await Task.Run(() => Matching(path, fe), ct);
+            var have = await Task.Run(() => Matching(path, fe, ct), ct).ConfigureAwait(false);
             var info = new FileInfo(path);
-            bool whole = have.All(x => x) && info.Exists && info.Length == fe.Size;
+            bool whole = info.Exists && info.Length == fe.Size;
+            long expected = 0;
+            for (int i = 0; whole && i < have.Length; i++)
+            {
+                whole = have[i] == expected;
+                expected += fe.Chunks[i].Size;
+            }
             if (!whole)
             {
                 plan.Add((fe, have));
-                for (int i = 0; i < have.Length; ++i) if (!have[i]) total += fe.Chunks[i].Loc.Len;
+                for (int i = 0; i < have.Length; ++i) if (have[i] < 0) total += fe.Chunks[i].Loc.Len;
             }
             progress.Report((0, $"Checking installed files... {++done}/{man.Files.Count}"));
         }
@@ -147,39 +196,67 @@ public sealed class Updater
             using (var old = File.Exists(path) ? new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read) : null)
             using (var output = new FileStream(part, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20))
             {
-                long offset = 0;
-                const int Window = 6;   // chunks in flight at a time
-                for (int start = 0; start < fe.Chunks.Count; start += Window)
+                for (int start = 0; start < fe.Chunks.Count;)
                 {
-                    int end = Math.Min(fe.Chunks.Count, start + Window);
-                    var tasks = new Task<byte[]>[end - start];
-                    for (int i = start; i < end; ++i)
+                    ct.ThrowIfCancellationRequested();
+                    var ranges = new List<Task<byte[]>>();
+                    int end = start;
+                    // Bound both outstanding requests and the amount of local data queued.
+                    while (end < have.Length && ranges.Count < 6 && end - start < 64)
                     {
-                        int idx = i; long at = offset + fe.Chunks.Skip(start).Take(i - start).Sum(c => (long)c.Size);
-                        tasks[i - start] = have[idx] ? Task.Run(() => ReadOld(old!, at, fe.Chunks[idx].Size), ct) : FetchAsync(fe.Chunks[idx], ct);
+                        if (have[end] >= 0) { end++; continue; }
+                        var first = fe.Chunks[end++].Loc;
+                        int length = first.Len;
+                        while (end < have.Length && have[end] < 0)
+                        {
+                            var next = fe.Chunks[end].Loc;
+                            if (next.Tag != first.Tag || next.Asset != first.Asset ||
+                                next.Off != first.Off + length || length + next.Len > 4 << 20) break;
+                            length += next.Len;
+                            end++;
+                        }
+                        ranges.Add(FetchAsync(first, length, ct));
                     }
-                    var blobs = await Task.WhenAll(tasks);
-                    for (int i = start; i < end; ++i)
+                    var blobs = await Task.WhenAll(ranges);
+                    int range = 0, cursor = 0;
+                    for (int i = start; i < end; i++)
                     {
-                        var data = blobs[i - start];
-                        if (Hex(data) != fe.Chunks[i].Hash) throw new InvalidDataException($"A download of {fe.Path} was corrupt. Try again.");
+                        var c = fe.Chunks[i];
+                        byte[] data;
+                        if (have[i] >= 0)
+                            data = ReadOld(old!, have[i], c.Size);
+                        else
+                        {
+                            data = Decode(blobs[range], cursor, c);
+                            cursor += c.Loc.Len;
+                            if (cursor == blobs[range].Length) { range++; cursor = 0; }
+                            got += c.Loc.Len;
+                        }
+                        if (Hex(data) != c.Hash) throw new InvalidDataException($"Invalid data for {fe.Path}. Try again.");
                         await output.WriteAsync(data, ct);
-                        offset += data.Length;
-                        if (!have[i]) got += fe.Chunks[i].Loc.Len;
                     }
+                    start = end;
                     progress.Report((total == 0 ? 1 : (double)got / total, $"{Path.GetFileName(fe.Path)}   {got / 1e6:F0} of {total / 1e6:F0} MB"));
                 }
             }
+            ct.ThrowIfCancellationRequested();
+            if (new FileInfo(part).Length != fe.Size) throw new InvalidDataException(fe.Path);
             File.Move(part, path, true);
         }
-        // Remove what the release no longer has.
-        var keep = man.Files.Select(f => Path.GetFullPath(Path.Combine(_dest, f.Path))).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var p in Directory.EnumerateFiles(_dest, "*", SearchOption.AllDirectories))
+        // Only retire game files recorded by a previous successful installation.
+        var inventory = Path.Combine(_dest, ".installed-files");
+        var keep = man.Files.Select(f => f.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (File.Exists(inventory))
         {
-            var n = Path.GetFileName(p);
-            if (n is ".version" or ".run" || keep.Contains(Path.GetFullPath(p))) continue;
-            try { File.Delete(p); } catch (IOException) { }
+            foreach (var name in File.ReadLines(inventory))
+            {
+                if (keep.Contains(name) || !name.StartsWith("Windows/", StringComparison.OrdinalIgnoreCase)
+                    || name.Contains("..") || name.Contains('\\') || name.Contains(':')
+                    || name.Contains("/Saved/", StringComparison.OrdinalIgnoreCase)) continue;
+                try { File.Delete(Path.Combine(_dest, name)); } catch (IOException) { }
+            }
         }
+        File.WriteAllLines(inventory, keep);
         File.WriteAllText(Path.Combine(_dest, ".run"), man.Run);
         File.WriteAllText(Path.Combine(_dest, ".version"), man.Version);
         progress.Report((1, "Up to date"));
@@ -193,25 +270,30 @@ public sealed class Updater
         return buf;
     }
 
-    static async Task<byte[]> FetchAsync(Chunk c, CancellationToken ct)
+    static byte[] Decode(byte[] blob, int offset, Chunk c)
     {
-        var url = $"{Environment.GetEnvironmentVariable("GOFF_TEST_BASE") ?? $"https://github.com/{Repo}/releases/download"}/{c.Loc.Tag}/{c.Loc.Asset}";
+        if (c.Loc.Z == 0) return blob.AsSpan(offset, c.Loc.Len).ToArray();
+        using var z = new ZLibStream(new MemoryStream(blob, offset, c.Loc.Len), CompressionMode.Decompress);
+        var data = new byte[c.Size];
+        z.ReadExactly(data);
+        return data;
+    }
+
+    static async Task<byte[]> FetchAsync(ChunkLoc loc, int length, CancellationToken ct)
+    {
+        var url = $"{Environment.GetEnvironmentVariable("GOFF_TEST_BASE") ?? $"https://github.com/{Repo}/releases/download"}/{loc.Tag}/{loc.Asset}";
         Exception? last = null;
         for (int attempt = 0; attempt < 5; ++attempt)
         {
             try
             {
                 using var req = new HttpRequestMessage(HttpMethod.Get, url);
-                req.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(c.Loc.Off, c.Loc.Off + c.Loc.Len - 1);
+                req.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(loc.Off, loc.Off + length - 1);
                 using var resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
                 resp.EnsureSuccessStatusCode();
                 var blob = await resp.Content.ReadAsByteArrayAsync(ct);
-                if (blob.Length != c.Loc.Len) throw new IOException("Short read");
-                if (c.Loc.Z == 0) return blob;
-                using var z = new ZLibStream(new MemoryStream(blob), CompressionMode.Decompress);
-                var data = new byte[c.Size];
-                z.ReadExactly(data);
-                return data;
+                if (blob.Length != length) throw new IOException("Short read");
+                return blob;
             }
             catch (Exception e) when (e is not OperationCanceledException) { last = e; await Task.Delay(500 * (attempt + 1), ct); }
         }

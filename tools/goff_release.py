@@ -1,14 +1,14 @@
 """Turns dist/client and dist/server into a GitHub release the launcher can update from.
 
-Each build is cut into 4 MiB chunks identified by SHA-256. Only chunks that earlier releases
-do not already hold are uploaded (as "packs" under GitHub's 2 GB asset limit). The manifest
+Each build is cut into chunks identified by SHA-256. Each release carries all
+its chunks in packs under GitHub's 2 GB asset limit. The manifest
 says where every chunk lives, so a player downloads just the chunks they are missing, using
 HTTP range requests. Needs: python 3.9+, the GitHub CLI (gh) logged in.
 
   python tools/goff_release.py            # version from the VERSION file, publishes a release
   python tools/goff_release.py --dry-run  # build manifests and packs, upload nothing
 """
-import argparse, hashlib, json, os, subprocess, sys, zlib
+import argparse, hashlib, json, subprocess, sys, zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -22,24 +22,31 @@ def sh(*cmd, check=True, capture=False):
     return subprocess.run(cmd, check=check, capture_output=capture, text=True)
 
 
-def known_chunks(tag_filter=None):
-    """Chunks already stored in earlier releases: hash -> location. Read from their manifests."""
-    known = {}
-    out = sh("gh", "release", "list", "--repo", REPO, "--json", "tagName", "--limit", "100", check=False, capture=True)
-    if out.returncode:
-        return known
-    tmp = ROOT / "dist/_old"
-    tmp.mkdir(parents=True, exist_ok=True)
-    for rel in json.loads(out.stdout or "[]"):
-        for name in BUILDS:
-            f = tmp / f"{rel['tagName']}-{name}.json"
-            if not f.exists():
-                sh("gh", "release", "download", rel["tagName"], "--repo", REPO, "--pattern", f"manifest-{name}.json", "--output", str(f), check=False, capture=True)
-            if f.exists() and f.stat().st_size:
-                for fe in json.loads(f.read_text())["files"]:
-                    for c in fe["chunks"]:
-                        known.setdefault(c["h"], c["loc"])
-    return known
+def file_chunks(f, adaptive):
+    # Keep in sync with Updater.IndexArchive. A marker after 64 KiB lets
+    # shifted Unreal data resynchronize, even on the first legacy upgrade.
+    if not adaptive:
+        yield from iter(lambda: f.read(CHUNK), b"")
+        return
+    limit = 1 << 20
+    buf = b""
+    while True:
+        block = f.read(CHUNK)
+        buf += block
+        start = 0
+        while start < len(buf) and (not block or len(buf) - start >= limit):
+            end = min(start + limit, len(buf))
+            pos = buf.find(b"\xab\xcd", start + 65536, end)
+            while pos >= 0 and pos + 2 < end:
+                if buf[pos + 2] < 64:
+                    end = pos + 3
+                    break
+                pos = buf.find(b"\xab\xcd", pos + 2, end)
+            yield buf[start:end]
+            start = end
+        if not block:
+            return
+        buf = buf[start:]
 
 
 def main():
@@ -55,7 +62,7 @@ def main():
         BUILDS.pop("server", None)
     version = (ROOT / "VERSION").read_text().strip()
     tag = f"v{version}"
-    known = {} if args.dry_run and args.client else known_chunks()
+    known = {}
     work = Path(args.out).resolve() if args.out else ROOT / "dist/release"
     work.mkdir(parents=True, exist_ok=True)
     for old in work.glob("*"):
@@ -89,8 +96,9 @@ def main():
             if path.name.startswith("Manifest_") and path.suffix == ".txt":
                 continue
             chunks = []
+            adaptive = path.suffix.lower() == ".ucas" and path.stat().st_size >= CHUNK
             with open(path, "rb") as f:
-                while data := f.read(CHUNK):
+                for data in file_chunks(f, adaptive):
                     h = hashlib.sha256(data).hexdigest()
                     if h not in known:
                         z = zlib.compress(data, 6)
@@ -100,7 +108,8 @@ def main():
                         known[h] = loc
                         fresh += len(data)
                     chunks.append({"h": h, "n": len(data), "loc": known[h]})
-            files.append({"path": rel, "size": path.stat().st_size, "chunks": chunks})
+            files.append({"path": rel, "size": path.stat().st_size, "chunks": chunks,
+                          **({"layout": "archive-v1"} if adaptive else {})})
         run = next((f["path"] for f in files if f["path"].endswith(exe)), exe)
         (work / f"manifest-{name}.json").write_text(json.dumps({"version": version, "run": run, "files": files}, separators=(",", ":")))
         print(f"{name}: {len(files)} files, {fresh/1e6:.1f} MB new data")
