@@ -1,5 +1,6 @@
 #include "GoffCar.h"
 #include "GoffSettings.h"
+#include "GoffMenu.h"
 #include "Exploration.h"
 #include "MapFeatures.h"
 #include "EngineUtils.h"
@@ -257,6 +258,7 @@ void AGoffCar::SetupPlayerInputComponent(UInputComponent* Input)
         Bindings->BindAction(A,ETriggerEvent::Started,this,&AGoffCar::Drive,Pair.Value,true);
         Bindings->BindAction(A,ETriggerEvent::Completed,this,&AGoffCar::Drive,Pair.Value,false);
     }
+    Bindings->BindAction(Action(EKeys::Escape),ETriggerEvent::Started,this,&AGoffCar::OpenMenu);
     Bindings->BindAction(Action(EKeys::MouseX),ETriggerEvent::Triggered,this,&AGoffCar::Axis,0);
     Bindings->BindAction(Action(EKeys::MouseY),ETriggerEvent::Triggered,this,&AGoffCar::Axis,1);
     Bindings->BindAction(Action(GoffSettings::Key(EBind::Leave)),ETriggerEvent::Started,this,&AGoffCar::Leave);
@@ -283,6 +285,16 @@ void AGoffCar::Axis(const FInputActionValue& Value,int32 Direction)
     }
     if (Direction == 0) AddControllerYawInput(Amount);
     else AddControllerPitchInput(GoffSettings::bInvertLook ? Amount : -Amount);
+}
+
+void AGoffCar::OpenMenu()
+{
+    if (auto* GI = Cast<UGoffGameInstance>(GetGameInstance()))
+    {
+        Gas = Brake = Steer = SteerNow = 0;
+        bHand = false;
+        GI->ShowMenu(true);
+    }
 }
 
 void AGoffCar::Drive(int32 Which,bool Down)
@@ -324,7 +336,8 @@ void AGoffCar::Tick(float Delta)
         Move->SetThrottleInput(Gas);
         Move->SetBrakeInput(Brake);
         Move->SetSteeringInput(SteerNow);
-        Move->SetHandbrakeInput(bHand);
+        const auto* GI = Cast<UGoffGameInstance>(GetGameInstance());
+        Move->SetHandbrakeInput(bHand || (Controller && GI && GI->IsMenuOpen()));
     }
     else if (!GetController() && !IsValid(Driver))
     {

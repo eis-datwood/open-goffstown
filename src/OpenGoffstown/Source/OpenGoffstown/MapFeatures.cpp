@@ -1,4 +1,5 @@
 #include "MapFeatures.h"
+#include "GoffSettings.h"
 #include "EngineUtils.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -225,6 +226,11 @@ AForest::AForest()
     bAlwaysRelevant = true;
 }
 
+void AForest::RefreshDrawDistance()
+{
+    for (auto& Stand : Stands) Stand->SetCullDistances(0,GoffSettings::TreeDistance());
+}
+
 void AForest::BeginPlay()
 {
     Super::BeginPlay();
@@ -243,6 +249,7 @@ void AForest::BeginPlay()
         Stand->SetupAttachment(RootComponent);
         Stand->SetStaticMesh(Meshes[I]);
         Stand->SetCollisionProfileName(TEXT("BlockAll"));
+        Stand->SetCullDistances(0,GoffSettings::TreeDistance());
         Stand->RegisterComponent();
         Stands.Add(Stand);
     }

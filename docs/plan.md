@@ -32,6 +32,21 @@ Reference dimensions for 62 Alene Lane from the town assessor's building record 
 
 Keep hand-authored interiors and entrances separate from generated footprints so GIS updates preserve them. Use original layouts fitted to the exterior unless authorized floor plans are available. The municipal outlines establish exterior geometry only.
 
+## Graphics and controls
+
+Open Settings > Graphics from the main menu or press Escape during play, including from a vehicle. The driver releases throttle and steering and applies the handbrake while the menu is open. The simulation continues.
+
+| Preset | Render scale | Forest distance | Frame limit |
+|---|---|---|---|
+| Low | 60% | 150 m | 30 FPS |
+| Medium | 75% | 300 m | Unlimited |
+| High | 90% | 600 m | Unlimited |
+| Full | 100% | Full | Unlimited |
+
+Start with Low on a laptop. Adjusting a row selects Custom. Apply and save keeps a custom mix available when switching between presets. The distance setting also controls Unreal view distance quality. The meter values apply to tree instances. Game simulation and collision remain unchanged.
+
+Graphics and control preferences share %LOCALAPPDATA%/OpenGoffstown/Preferences/settings.ini. On first run the game imports Saved/Goff/settings.ini if it is still available. The launcher can remove legacy preferences before the new game runs, so back them up before updating from 0.1.1.
+
 ## Supporting work and validation
 
 ### Game loop and packaging after pass 6

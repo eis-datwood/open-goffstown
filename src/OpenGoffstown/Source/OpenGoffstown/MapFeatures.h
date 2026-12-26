@@ -58,6 +58,7 @@ class AForest : public AActor
     GENERATED_BODY()
 public:
     AForest();
+    void RefreshDrawDistance();
     virtual void BeginPlay() override;
     // Add one tree by hand (species 0 pine, 1 aspen, 2 oak). It joins the same instanced stands as the
     // woodland, so thousands of trees stay a handful of draw calls. NearZ says where the ground should be.
