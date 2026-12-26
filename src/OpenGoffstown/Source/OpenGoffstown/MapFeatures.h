@@ -42,7 +42,6 @@ public:
     static constexpr double TileSize = 100800.;
 private:
     UPROPERTY(ReplicatedUsing=Rebuild) TArray<FIntPoint> Unlocked;
-    UPROPERTY() TObjectPtr<UStaticMesh> Cube;
     UPROPERTY() TArray<TObjectPtr<class UInstancedStaticMeshComponent>> Curtains;
     UPROPERTY() TArray<TObjectPtr<class UMaterialInstanceDynamic>> Shimmer;
     UPROPERTY() TArray<TObjectPtr<class UBoxComponent>> Walls;
@@ -58,6 +57,7 @@ class AForest : public AActor
     GENERATED_BODY()
 public:
     AForest();
+    void RefreshDrawDistance();
     virtual void BeginPlay() override;
     // Add one tree by hand (species 0 pine, 1 aspen, 2 oak). It joins the same instanced stands as the
     // woodland, so thousands of trees stay a handful of draw calls. NearZ says where the ground should be.

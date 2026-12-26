@@ -1,5 +1,6 @@
 #if WITH_EDITOR
 #include "GoffCar.h"
+#include "GoffMenu.h"
 #include "Exploration.h"
 #include "GoffSettings.h"
 #include "EngineUtils.h"
@@ -27,20 +28,28 @@ static FAutoConsoleCommandWithWorld RolloverCheck(TEXT("GoffTestRollover"),
         FTimerHandle Handle;
         World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(Car,Callback),Time,false);
     };
+    auto* Menu = CastChecked<UGoffGameInstance>(World->GetGameInstance());
     After(1,[=]{
+        Menu->HideMenu();
         Walker->SetActorLocation(Car->GetActorLocation()+Car->GetActorRightVector()*(Passenger ? 150 : -150));
         Car->Enter(Walker);
     });
-    auto Toggle = [=](float Time)
+    auto Tap = [=](float Time,FKey Key)
     {
         for (bool Down : {true,false})
             After(Time+(Down ? 0.f : .1f),[=]{
                 PC->InputKey(FInputKeyEventArgs(nullptr,FInputDeviceId::CreateFromInternalId(0),
-                    GoffSettings::Key(GoffSettings::EBind::View), Down ? IE_Pressed : IE_Released,
+                    Key, Down ? IE_Pressed : IE_Released,
                     Down ? 1.f : 0.f,false,FPlatformTime::Cycles64()));
             });
     };
+    auto Toggle = [=](float Time){ Tap(Time,GoffSettings::Key(GoffSettings::EBind::View)); };
     if (Solo) Toggle(1.5f);
+    Tap(16.5f,EKeys::Escape);
+    After(17.f,[=]{
+        UE_LOG(LogTemp,Display,TEXT("Q5Roll Escape %s"),Menu->IsMenuOpen() ? TEXT("PASS") : TEXT("FAIL"));
+        Menu->HideMenu();
+    });
     auto Roll = [=]{
         Car->SetActorLocationAndRotation(Car->GetActorLocation()+FVector(0,0,150),
             FRotator(0,Car->GetActorRotation().Yaw,180),false,nullptr,ETeleportType::TeleportPhysics);

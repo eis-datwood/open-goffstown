@@ -1,6 +1,12 @@
 #include "GoffSettings.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/Paths.h"
+#include "HAL/FileManager.h"
+#include "HAL/PlatformProcess.h"
+#include "HAL/IConsoleManager.h"
+#include "Scalability.h"
+#include "MapFeatures.h"
+#include "EngineUtils.h"
 
 namespace GoffSettings
 {
@@ -29,7 +35,74 @@ namespace GoffSettings
             if (Value.Num() == 0) for (int32 I=0;I<(int32)EBind::Count;++I) Value.Add(Entry((EBind)I).Default);
             return Value;
         }
-        FString File() { return FPaths::ProjectSavedDir() / TEXT("Goff/settings.ini"); }
+        FString File()
+        {
+            return FPaths::Combine(FPlatformProcess::UserSettingsDir(),TEXT("OpenGoffstown/Preferences/settings.ini"));
+        }
+
+        FGraphics Current, Custom;
+        bool bHaveCustom = false;
+        struct FOption { const TCHAR* Name; int32 FGraphics::* Field; int32 Min, Max; };
+        const FOption Options[] = {
+            {TEXT("Distance"),&FGraphics::Distance,0,3}, {TEXT("Detail"),&FGraphics::Detail,0,3},
+            {TEXT("Shadows"),&FGraphics::Shadows,0,3}, {TEXT("Textures"),&FGraphics::Textures,0,3},
+            {TEXT("Foliage"),&FGraphics::Foliage,0,3}, {TEXT("Effects"),&FGraphics::Effects,0,3},
+            {TEXT("Lighting"),&FGraphics::Lighting,0,3}, {TEXT("AntiAliasing"),&FGraphics::AntiAliasing,0,3},
+            {TEXT("Scale"),&FGraphics::Scale,50,100}, {TEXT("FrameLimit"),&FGraphics::FrameLimit,0,240},
+            {TEXT("VSync"),&FGraphics::VSync,0,1}
+        };
+    }
+
+    FGraphics Preset(int32 Level)
+    {
+        const int32 Q = FMath::Clamp(Level,0,3);
+        const int32 Scale[] = {60,75,90,100};
+        return {Q,Q,Q,Q,Q,Q,Q,Q,Scale[Q],Q==0 ? 30 : 0,0};
+    }
+
+    const FGraphics& Graphics() { return Current; }
+
+    const FGraphics& CustomGraphics() { return bHaveCustom ? Custom : Current; }
+
+    int32 PresetIndex(const FGraphics& Values)
+    {
+        for (int32 I=0; I<4; ++I)
+            if (Values==Preset(I)) return I;
+        return 4;
+    }
+
+    int32 TreeDistance()
+    {
+        const int32 Distances[] = {15000,30000,60000,0};
+        return Distances[Current.Distance];
+    }
+
+    void ApplyGraphics(UWorld* World, const FGraphics& Settings)
+    {
+        Current = Settings;
+        for (const auto& O : Options)
+            Current.*O.Field = FMath::Clamp(Current.*O.Field,O.Min,O.Max);
+        if (PresetIndex(Current)==4) { Custom = Current; bHaveCustom=true; }
+        auto Quality = Scalability::GetQualityLevels();
+        Quality.ViewDistanceQuality = Current.Distance;
+        Quality.LandscapeQuality = Quality.ShadingQuality = Current.Detail;
+        Quality.ShadowQuality = Current.Shadows;
+        Quality.TextureQuality = Current.Textures;
+        Quality.FoliageQuality = Current.Foliage;
+        Quality.PostProcessQuality = Quality.EffectsQuality = Current.Effects;
+        Quality.GlobalIlluminationQuality = Quality.ReflectionQuality = Current.Lighting;
+        Quality.AntiAliasingQuality = Current.AntiAliasing;
+        Quality.ResolutionQuality = Current.Scale;
+        Scalability::SetQualityLevels(Quality);
+        auto& Console = IConsoleManager::Get();
+        if (auto* Var = Console.FindConsoleVariable(TEXT("t.MaxFPS")))
+            Var->Set(float(Current.FrameLimit),ECVF_SetByGameSetting);
+        if (auto* Var = Console.FindConsoleVariable(TEXT("r.VSync")))
+            Var->Set(Current.VSync,ECVF_SetByGameSetting);
+        if (World)
+            for (TActorIterator<AForest> Forest(World);Forest;++Forest) Forest->RefreshDrawDistance();
+        UE_LOG(LogTemp,Display,TEXT("Graphics applied: scale %d, trees %d cm, shadows %d, cap %d"),
+            Current.Scale,TreeDistance(),Current.Shadows,Current.FrameLimit);
     }
 
     FKey Key(EBind A) { return Keys()[(int32)A]; }
@@ -47,7 +120,24 @@ namespace GoffSettings
     void Load()
     {
         FConfigFile Config;
-        Config.Read(File());
+        const FString Legacy = FPaths::ProjectSavedDir() / TEXT("Goff/settings.ini");
+        const bool Migrate = !IFileManager::Get().FileExists(*File()) && IFileManager::Get().FileExists(*Legacy);
+        Config.Read(Migrate ? Legacy : File());
+        for (const auto& O : Options)
+        {
+            int32 Value;
+            if (Config.GetInt(TEXT("Graphics"),O.Name,Value))
+                Current.*O.Field = FMath::Clamp(Value,O.Min,O.Max);
+        }
+        for (const auto& O : Options)
+        {
+            int32 Value;
+            if (Config.GetInt(TEXT("Custom"),O.Name,Value))
+            {
+                Custom.*O.Field = FMath::Clamp(Value,O.Min,O.Max);
+                bHaveCustom = true;
+            }
+        }
         Config.GetBool(TEXT("Controls"),TEXT("InvertLook"),bInvertLook);
         Config.GetBool(TEXT("Controls"),TEXT("AlwaysRun"),bAlwaysRun);
         for (int32 I=0;I<(int32)EBind::Count;++I)
@@ -55,6 +145,7 @@ namespace GoffSettings
             FString Name;
             if (Config.GetString(TEXT("Keys"),Entry((EBind)I).Id,Name) && FKey(*Name).IsValid()) Keys()[I] = FKey(*Name);
         }
+        if (Migrate) Save();
     }
 
     void Save()
@@ -63,6 +154,12 @@ namespace GoffSettings
         Config.SetString(TEXT("Controls"),TEXT("InvertLook"),bInvertLook ? TEXT("True") : TEXT("False"));
         Config.SetString(TEXT("Controls"),TEXT("AlwaysRun"),bAlwaysRun ? TEXT("True") : TEXT("False"));
         for (int32 I=0;I<(int32)EBind::Count;++I) Config.SetString(TEXT("Keys"),Entry((EBind)I).Id,*Keys()[I].ToString());
-        Config.Write(File());
+        for (const auto& O : Options)
+        {
+            Config.SetString(TEXT("Graphics"),O.Name,*FString::FromInt(Current.*O.Field));
+            if (bHaveCustom) Config.SetString(TEXT("Custom"),O.Name,*FString::FromInt(Custom.*O.Field));
+        }
+        IFileManager::Get().MakeDirectory(*FPaths::GetPath(File()),true);
+        if (!Config.Write(File())) UE_LOG(LogTemp,Warning,TEXT("Could not save player preferences"));
     }
 }

@@ -79,9 +79,20 @@ APlayerController* UGoffGameInstance::LocalPC() const
     return GetFirstLocalPlayerController();
 }
 
+void UGoffGameInstance::Init()
+{
+    Super::Init();
+    if (!IsRunningDedicatedServer() && !GoffNet::IsHeadlessHost() && !IsRunningCommandlet())
+    {
+        GoffSettings::Load();
+        GoffSettings::ApplyGraphics(nullptr,GoffSettings::Graphics());
+    }
+}
+
 void UGoffGameInstance::ShowMenu(bool bPause)
 {
     bCredits = false;
+    bGraphics = false;
     bSettings = false;
     bKeys = false;
     GoffSettings::Load();
@@ -162,7 +173,81 @@ void UGoffGameInstance::Rebuild(bool bPause)
     Box->AddSlot().AutoHeight().Padding(0,0,0,4).HAlign(HAlign_Center)[ Label(TEXT("OPEN GOFFSTOWN"),34) ];
     Box->AddSlot().AutoHeight().Padding(0,0,0,18).HAlign(HAlign_Center)
         [ SNew(STextBlock).Text(FText::FromString(FString::Printf(TEXT("version %s"),*GoffVersion()))) ];
-    if (bKeys)
+    if (bGraphics)
+    {
+        using namespace GoffSettings;
+        // Keep edits local until Apply. Back discards the pending values.
+        auto Pending = MakeShared<FGraphics>(Graphics());
+        auto Custom = MakeShared<FGraphics>(CustomGraphics());
+        auto Selected = MakeShared<int32>(PresetIndex(*Pending));
+        auto Rows = SNew(SVerticalBox);
+        static const TCHAR* Presets[] = {TEXT("Low"),TEXT("Medium"),TEXT("High"),TEXT("Full"),TEXT("Custom")};
+        auto Buttons = SNew(SHorizontalBox);
+        for (int32 I=0; I<5; ++I)
+            Buttons->AddSlot().FillWidth(1).Padding(2)
+                [ Button(Presets[I],[Pending,Selected,Custom,I]{
+                    if (*Selected==4) *Custom=*Pending;
+                    *Pending=I==4 ? *Custom : Preset(I);
+                    *Selected=I;
+                }) ];
+        Box->AddSlot().AutoHeight()[Buttons];
+        Box->AddSlot().AutoHeight().Padding(2,6)[SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",15)).Text_Lambda([Selected]{
+            return FText::FromString(FString(TEXT("Graphics preset: "))+Presets[*Selected]);
+        })];
+        auto Row = [Rows,Pending,Button,Selected](const TCHAR* Name, int32 FGraphics::* Field,
+                                         TArray<int32> Values, TArray<FString> Names)
+        {
+            auto Step = [Pending,Field,Values,Selected](int32 Direction){
+                *Selected=4;
+                int32& Value = (*Pending).*Field;
+                int32 Index = Values.IndexOfByKey(Value);
+                Value = Values[(Index+Direction+Values.Num())%Values.Num()];
+            };
+            Rows->AddSlot().AutoHeight().Padding(2,2)
+            [ SNew(SHorizontalBox)
+                + SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)
+                    [ SNew(STextBlock).Text(FText::FromString(Name)).Font(FCoreStyle::GetDefaultFontStyle("Regular",15)) ]
+                + SHorizontalBox::Slot().AutoWidth()[Button(TEXT("<"),[Step]{ Step(-1); })]
+                + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+                    [ SNew(SBox).WidthOverride(142).HAlign(HAlign_Center)
+                        [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",15)).Text_Lambda([Pending,Field,Values,Names]{
+                            const int32 Value = (*Pending).*Field;
+                            const int32 Index = Values.IndexOfByKey(Value);
+                            return Index==INDEX_NONE ? FText::AsNumber(Value) : FText::FromString(Names[Index]);
+                        }) ] ]
+                + SHorizontalBox::Slot().AutoWidth()[Button(TEXT(">"),[Step]{ Step(1); })] ];
+        };
+        const TArray<int32> Levels = {0,1,2,3};
+        const TArray<FString> Names = {TEXT("Low"),TEXT("Medium"),TEXT("High"),TEXT("Full")};
+        Row(TEXT("Render scale"),&FGraphics::Scale,{50,60,67,75,85,90,100},
+            {TEXT("50%"),TEXT("60%"),TEXT("67%"),TEXT("75%"),TEXT("85%"),TEXT("90%"),TEXT("100%")});
+        Row(TEXT("View distance / trees"),&FGraphics::Distance,Levels,
+            {TEXT("150 m"),TEXT("300 m"),TEXT("600 m"),TEXT("Full")});
+        Row(TEXT("Terrain and shading"),&FGraphics::Detail,Levels,Names);
+        Row(TEXT("Shadows"),&FGraphics::Shadows,Levels,Names);
+        Row(TEXT("Textures"),&FGraphics::Textures,Levels,Names);
+        Row(TEXT("Foliage"),&FGraphics::Foliage,Levels,Names);
+        Row(TEXT("Lighting and reflections"),&FGraphics::Lighting,Levels,Names);
+        Row(TEXT("Effects and post processing"),&FGraphics::Effects,Levels,Names);
+        Row(TEXT("Anti-aliasing"),&FGraphics::AntiAliasing,Levels,Names);
+        Row(TEXT("Frame limit"),&FGraphics::FrameLimit,{30,45,60,90,120,144,0},
+            {TEXT("30 FPS"),TEXT("45 FPS"),TEXT("60 FPS"),TEXT("90 FPS"),TEXT("120 FPS"),TEXT("144 FPS"),TEXT("Unlimited")});
+        Row(TEXT("VSync"),&FGraphics::VSync,{0,1},{TEXT("Off"),TEXT("On")});
+        Box->AddSlot().AutoHeight()[ SNew(SBox).MaxDesiredHeight(530)
+            [ SNew(SScrollBox) + SScrollBox::Slot()[Rows] ] ];
+        Box->AddSlot().AutoHeight().Padding(0,8,0,0)
+        [ SNew(SHorizontalBox)
+            + SHorizontalBox::Slot().FillWidth(1).Padding(2)[Button(TEXT("Cancel"),[this,bPause]{
+                bGraphics=false; Rebuild(bPause);
+            })]
+            + SHorizontalBox::Slot().FillWidth(1).Padding(2)[Button(TEXT("Apply and save"),[this,bPause,Pending]{
+                GoffSettings::ApplyGraphics(GetWorld(),*Pending);
+                GoffSettings::Save();
+                bGraphics=false;
+                Rebuild(bPause);
+            })] ];
+    }
+    else if (bKeys)
     {
         TSharedRef<SScrollBox> List = SNew(SScrollBox);
         for (int32 I=0;I<(int32)GoffSettings::EBind::Count;++I)
@@ -182,6 +267,7 @@ void UGoffGameInstance::Rebuild(bool bPause)
     }
     else if (bSettings)
     {
+        Box->AddSlot().AutoHeight().Padding(0,6)[ Button(TEXT("Graphics..."),[this,bPause]{ bGraphics=true; Rebuild(bPause); }) ];
         auto Toggle = [this](const TCHAR* Text,bool& Value)
         {
             return SNew(SCheckBox).IsChecked_Lambda([&Value]{ return Value ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
@@ -223,8 +309,8 @@ void UGoffGameInstance::Rebuild(bool bPause)
     }
 
     Menu = SNew(SBox).HAlign(HAlign_Center).VAlign(VAlign_Center)
-        [ SNew(SBorder).Padding(30).BorderBackgroundColor(FLinearColor(0,0,0,.82f))
-            [ SNew(SBox).WidthOverride(380)[ Box ] ] ];
+        [ SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).Padding(24).BorderBackgroundColor(FLinearColor(.012f,.02f,.031f,.96f))
+            [ SNew(SBox).WidthOverride(bGraphics ? 700 : 470)[ Box ] ] ];
     GetGameViewportClient()->AddViewportWidgetContent(Menu.ToSharedRef(),100);
     FTSTicker::GetCoreTicker().RemoveTicker(LanTick);
     LanTick.Reset();

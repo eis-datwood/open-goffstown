@@ -128,6 +128,7 @@ private:
     UFUNCTION(Server,Reliable) void ServerHome();
     UFUNCTION(Server,Reliable) void ServerRight();
     void ToggleView();
+    void OpenMenu();
 
     void Axis(const struct FInputActionValue& Value, int32 Direction);
     void Drive(int32 Which, bool Down);

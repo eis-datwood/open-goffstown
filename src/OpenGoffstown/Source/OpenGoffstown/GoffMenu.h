@@ -11,6 +11,7 @@ class UGoffGameInstance : public UGameInstance
     GENERATED_BODY()
 public:
     // True once the player picked Play, Host or Join, so later levels skip the main menu.
+    virtual void Init() override;
     bool bStarted = false;
     void ShowMenu(bool bPause);
     void HideMenu();
@@ -22,6 +23,7 @@ private:
     void FillLan();
     FString Address = TEXT("127.0.0.1:7777");
     bool bCredits = false;
+    bool bGraphics = false;
     bool bSettings = false;
     bool bKeys = false;
     void Rebuild(bool bPause);

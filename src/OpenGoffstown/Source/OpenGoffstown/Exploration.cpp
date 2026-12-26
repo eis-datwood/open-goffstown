@@ -663,11 +663,13 @@ void AWalker::SendDrive()
     }
     if (!Car->IsDriver(this)) return;   // passengers only look around
     using GoffSettings::EBind;
-    auto Down = [&](EBind A,FKey Alt) { return PC->IsInputKeyDown(GoffSettings::Key(A)) || PC->IsInputKeyDown(Alt); };
+    const auto* GI = Cast<UGoffGameInstance>(GetGameInstance());
+    const bool InMenu = GI && GI->IsMenuOpen();
+    auto Down = [&](EBind A,FKey Alt) { return !InMenu && (PC->IsInputKeyDown(GoffSettings::Key(A)) || PC->IsInputKeyDown(Alt)); };
     const float Gas = Down(EBind::Forward,EKeys::Up) ? 1.f : 0.f;
     const float Brake = Down(EBind::Back,EKeys::Down) ? 1.f : 0.f;
     const float Steer = (Down(EBind::Right,EKeys::Right) ? 1.f : 0.f) - (Down(EBind::Left,EKeys::Left) ? 1.f : 0.f);
-    const bool bHand = PC->IsInputKeyDown(GoffSettings::Key(EBind::Jump));
+    const bool bHand = InMenu || PC->IsInputKeyDown(GoffSettings::Key(EBind::Jump));
     const double Now = GetWorld()->GetTimeSeconds();
     if (Gas != SentGas || Brake != SentBrake || Steer != SentSteer || bHand != bSentHand || Now - SentAt > .5)
     {

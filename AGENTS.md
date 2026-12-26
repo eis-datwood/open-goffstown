@@ -38,13 +38,18 @@ Instructions for anyone, human or tool, changing this repository.
 
 ### Rollover regression
 
-- After changing vehicle cameras, seat transforms, possession, or recovery, build the editor and run `tools/test-rollover.ps1` on a machine with AleneTown. Check all ten samples for each of solo driver, listen host and passenger. The final sample checks camera bounce and horizon roll over a sudden rise. Keep chase smoothing separate from the seat transform.
+- After changing vehicle cameras, seat transforms, possession, or recovery, build the editor and run `tools/test-rollover.ps1` on a machine with AleneTown. Check all eleven samples for each of solo driver, listen host and passenger. The last two samples check camera bounce and horizon roll over a sudden rise, then Escape from the seat. Keep chase smoothing separate from the seat transform.
 - Measure the final camera in chassis space. Resolve the eye from the vehicle seat after physics. A player capsule can rotate during a flip, leaving its local eye offset inside the chassis even after switching views. Keep controller yaw off while seated, including the outside recovery view. Preserve the requested perspective across recovery.
 - Also check a joined client when available. Roll onto the roof, right the vehicle with R, switch to chase and back with V, then repeat with automatic recovery. Verify forward visibility over the wheel, a level horizon, correct seat side, and normal walking after exit.
 
 ## Blender background saves
 
 - Use absolute project output paths. Run background saves with a temporary working directory as in `blender/scripts/q5.py`. When Blender cannot write its user cache on Windows, it can create garbled directory names containing `.thumbnails` in the working directory. Check for unexpected folders after a run. Never delete files based on their names or character set alone.
+
+## Player preferences
+
+- Keep graphics, controls and key bindings outside the installation in %LOCALAPPDATA%/OpenGoffstown/Preferences/settings.ini. Test persistence after restarting the game. Use an isolated preferences file when automating changes.
+- Check Settings from both the main menu and Escape while driving. Test Low at 1280 by 720. Confirm the preset labels fit, Cancel discards edits and Apply and save changes live rendering.
 
 ## Game release checks
 

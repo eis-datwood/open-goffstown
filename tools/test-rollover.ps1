@@ -10,7 +10,7 @@ foreach ($Role in 'Solo','Host','Passenger') {
     if ($Role -eq 'Passenger') { $Options += '-TestPassenger' }
     $Checks = @(& $Editor $Project $Map @Options | Select-String 'Q5Roll ')
     $Checks | ForEach-Object { Write-Host "$Role $_" }
-    if ($LASTEXITCODE -ne 0 -or $Checks.Count -ne 10 -or @($Checks -notmatch 'PASS').Count) {
+    if ($LASTEXITCODE -ne 0 -or $Checks.Count -ne 11 -or @($Checks -notmatch 'PASS').Count) {
         throw "$Role rollover camera regression. Check the Unreal log."
     }
 }

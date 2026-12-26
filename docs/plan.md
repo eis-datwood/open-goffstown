@@ -2,6 +2,8 @@
 
 ## First playable milestone
 
+Regenerate utility pole materials with the AuroraMaterial commandlet and `-PolesOnly` after importing the five texture sets. Packaging checks the pole shaders and cooked textures.
+
 A player can walk the full length of Alene Lane in Goffstown, NH, recognize the houses and road grades, then join another player on the same street. Start with the road, its connecting junctions, all directly facing lots and enough surrounding terrain to frame the view. Confirm the boundary on the town map before cutting tiles.
 
 Use Windows x64 as the first test platform. Revisit hosting OS, player count, minimum GPU and distribution channel after measuring the pilot.
@@ -32,6 +34,21 @@ Reference dimensions for 62 Alene Lane from the town assessor's building record 
 
 Keep hand-authored interiors and entrances separate from generated footprints so GIS updates preserve them. Use original layouts fitted to the exterior unless authorized floor plans are available. The municipal outlines establish exterior geometry only.
 
+## Graphics and controls
+
+Open Settings > Graphics from the main menu or press Escape during play, including from a vehicle. The driver releases throttle and steering and applies the handbrake while the menu is open. The simulation continues.
+
+| Preset | Render scale | Forest distance | Frame limit |
+|---|---|---|---|
+| Low | 60% | 150 m | 30 FPS |
+| Medium | 75% | 300 m | Unlimited |
+| High | 90% | 600 m | Unlimited |
+| Full | 100% | Full | Unlimited |
+
+Start with Low on a laptop. Adjusting a row selects Custom. Apply and save keeps a custom mix available when switching between presets. The distance setting also controls Unreal view distance quality. The meter values apply to tree instances. Game simulation and collision remain unchanged.
+
+Graphics and control preferences share %LOCALAPPDATA%/OpenGoffstown/Preferences/settings.ini. On first run the game imports Saved/Goff/settings.ini if it is still available. The launcher can remove legacy preferences before the new game runs, so back them up before updating from 0.1.1.
+
 ## Supporting work and validation
 
 ### Game loop and packaging after pass 6
@@ -41,7 +58,7 @@ Keep hand-authored interiors and entrances separate from generated footprints so
 - [ ] Rebuild the 62 Alene Lane interior to match the real plan. Stack three stair runs (basement, main, finished attic) in one shaft, with the basement stairs behind a door. Add an unfinished basement with a door to the garage, a master bedroom at the top of the stairs with its own bath, and a pony wall between the kitchen and the vaulted family room. The generated landscape blocks anything below grade, so the basement and garage need a Landscape hole or a collision exception inside the footprint.
 - [ ] Add an **Invert mouse Y** toggle under Controls. Default it to off and save each player's choice locally. Apply it to mouse pitch only.
 
-- [ ] Add a glowing boundary around the unlocked area (first pass written in `MapFeatures.cpp`, untested). Players cannot cross it. Tiles are squares of the shared grid, so unlocking a neighbor removes the wall between them. Drive unlocks from server state, and save them with shared progress.
+- [ ] Finish tile unlocks and save them with shared progress. The boundary in `MapFeatures.cpp` uses single sheets with a 180 m draw distance and independent collision boxes. Unlocking a neighbor removes the shared wall. Verify crossings in multiplayer.
 - [ ] Put a mailbox with the house number at each house (62 Alene Lane first pass written, untested). Add only confirmed addresses to `gis/addresses.csv`. Use its road-edge point for placement once more addresses are known.
 - [ ] Prepare the pipeline for more tiles. Parameterize tile size, origin and output folder in the GIS scripts. Add a tile manifest, one folder per tile and a World Partition map. Replace the hand-traced roads with a repeatable source, and make house builders read data keyed by address.
 - [ ] Save a World Partition map as `/Game/OpenGoffstown/Maps/Goffstown`. Set the game, editor and server defaults to it. Enable One File Per Actor and add a safe Player Start.

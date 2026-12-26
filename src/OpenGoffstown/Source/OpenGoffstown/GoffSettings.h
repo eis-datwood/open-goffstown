@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 #include "InputCoreTypes.h"
 
-// Player preferences, saved to Saved/Goff/settings.ini.
+// Player preferences, stored outside the game installation.
 namespace GoffSettings
 {
     extern bool bInvertLook;   // true: moving the mouse up looks down
@@ -16,6 +16,19 @@ namespace GoffSettings
     // Binds a key. If another action already has it, the two swap keys.
     void SetKey(EBind Action,FKey NewKey);
     void ResetKeys();
+    struct FGraphics
+    {
+        int32 Distance = 3, Detail = 3, Shadows = 3, Textures = 3, Foliage = 3;
+        int32 Effects = 3, Lighting = 3, AntiAliasing = 3;
+        int32 Scale = 100, FrameLimit = 0, VSync = 0;
+        bool operator==(const FGraphics&) const = default;
+    };
+    FGraphics Preset(int32 Level);
+    const FGraphics& Graphics();
+    const FGraphics& CustomGraphics();
+    int32 PresetIndex(const FGraphics& Values);
+    int32 TreeDistance();
+    void ApplyGraphics(UWorld* World, const FGraphics& Options);
     void Load();
     void Save();
 }
