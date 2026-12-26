@@ -1,0 +1,95 @@
+# Open Goffstown • Project plan
+
+## First playable milestone
+
+A player can walk the full length of Alene Lane in Goffstown, NH, recognize the houses and road grades, then join another player on the same street. Start with the road, its connecting junctions, all directly facing lots and enough surrounding terrain to frame the view. Confirm the boundary on the town map before cutting tiles.
+
+Use Windows x64 as the first test platform. Revisit hosting OS, player count, minimum GPU and distribution channel after measuring the pilot.
+
+## One world, two ways to play
+
+- **Explore locally** starts a standalone world from installed content. No sign-in, tile service or available server should be required. Store settings and last local position in SaveGame.
+- **Join server** connects to a configured host. The dedicated server decides spawns, movement validation and shared state. Replicate players and changing objects. Ship static geometry with the game and cook collision for the server. Keep local saves separate from shared progress.
+- **Connection failure** returns to a menu with Retry and Explore locally. Explain incompatible builds before retrying. Test an unreachable server, interrupted session and incompatible map revision.
+
+Use C++ for the targets, connection lifecycle and reusable replicated classes. Use Blueprint subclasses for the walker, menus, interaction design and building variants. Move expensive loops into native code when profiling supports it. See [Epic's mixed workflow](https://dev.epicgames.com/documentation/unreal-engine/class-creation-basics-in-unreal-engine).
+
+## Alene Lane work order
+
+Work through these six passes in order. Compare each visual pass at the northern entrance, side junction and turnaround in the same daylight. Save dated screenshots in the changelog.
+
+1. **Asphalt and gravel shoulders** (first pass reviewed). Darken the washed-out pavement, add aggregate variation and separate the rough gravel verge. Check glare from street height.
+2. **Smooth road boundaries** (first pass reviewed). Remove the visible grid steps around curves, intersections and the turnaround. Check the edges for gaps and collision seams.
+3. **Grass, dirt and rock** (first pass reviewed). Replace the checkerboard with terrain materials blended by slope and ground cover. Inspect transitions at the shoulders.
+4. **House footprints and driveways** (local AleneTown preview). Check municipal outlines and driveway grades against imagery. Refine building heights and rooflines.
+5. **Trees and vegetation** (local AleneTown preview). Check the generated woodland against imagery and inspect junction sightlines. Replace temporary tree meshes before final art review.
+6. **First-person walking** (driveway and stairs tested in Play). Add Enhanced Input, mouse look, walking, running, gravity and collision. Start at Building 6040 in AleneTown. Walk the driveway and the full street offline at human eye height. Test the character against a doorway and a step before setting dimensions for the house kit.
+7. **Enterable houses** (Building 6040 prototype tested with two editor players). Pilot Building 6040 with an operable front door, a walkable floor, interior walls and lighting. Cut a matching opening in the exterior mesh and its collision. Walk in from the driveway, explore and exit without clipping or getting stuck. Test shared door state with two players. Reuse the approach across the neighborhood.
+
+Known pilot corrections: Building 6040 has a two-car garage under the front stairs and landing, where the model shows solid stone. Replace the stone base with the garage and its doors, then recheck the door and landing heights.
+
+Reference dimensions for 62 Alene Lane from the town assessor's building record (physical data only): a 1994 two-story colonial with vinyl siding, gable roof and asphalt shingles, 3 bedrooms and 2.5 baths. The main block is 34 ft wide by 24 ft deep (10.4 by 7.3 m) with a full-width open front porch 5 ft deep (1.5 m). A one-story wing 14 by 22 ft (4.3 by 6.7 m) sits on the west side, with the 500 sq ft garage under it and part of the main block. The back deck is 12 by 12 ft, and the second floor overhangs the back by 2 ft. The current prototype is 7.2 m wide by 14 m deep, so its proportions need to be refit before the interior is reused for other houses.
+
+Keep hand-authored interiors and entrances separate from generated footprints so GIS updates preserve them. Use original layouts fitted to the exterior unless authorized floor plans are available. The municipal outlines establish exterior geometry only.
+
+## Supporting work and validation
+
+### Game loop and packaging after pass 6
+
+- [ ] Controls (first pass written, untested): left click interacts with what the crosshair points at, V switches between first and third person. Move both bindings into the Controls settings with the invert toggle. Replace the blocky avatar with a proper character mesh.
+- [ ] **Deformable world spike (decide before adding tiles).** The Landscape cannot be dug at runtime, so digging and basements need a different terrain. Build a small test map with a diggable patch and two players. Compare a voxel plugin that replicates edits against Geometry Script dynamic meshes, and Chaos Destruction for buildings. Check each against 5.8, frame time, a server-owned edit log, saving and streaming. Do not add the temporary basement collision exception until the spike settles the terrain.
+- [ ] Rebuild the 62 Alene Lane interior to match the real plan. Stack three stair runs (basement, main, finished attic) in one shaft, with the basement stairs behind a door. Add an unfinished basement with a door to the garage, a master bedroom at the top of the stairs with its own bath, and a pony wall between the kitchen and the vaulted family room. The generated landscape blocks anything below grade, so the basement and garage need a Landscape hole or a collision exception inside the footprint.
+- [ ] Add an **Invert mouse Y** toggle under Controls. Default it to off and save each player's choice locally. Apply it to mouse pitch only.
+
+- [ ] Add a glowing boundary around the unlocked area (first pass written in `MapFeatures.cpp`, untested). Players cannot cross it. Tiles are squares of the shared grid, so unlocking a neighbor removes the wall between them. Drive unlocks from server state, and save them with shared progress.
+- [ ] Put a mailbox with the house number at each house (62 Alene Lane first pass written, untested). Add only confirmed addresses to `gis/addresses.csv`. Use its road-edge point for placement once more addresses are known.
+- [ ] Prepare the pipeline for more tiles. Parameterize tile size, origin and output folder in the GIS scripts. Add a tile manifest, one folder per tile and a World Partition map. Replace the hand-traced roads with a repeatable source, and make house builders read data keyed by address.
+- [ ] Save a World Partition map as `/Game/OpenGoffstown/Maps/Goffstown`. Set the game, editor and server defaults to it. Enable One File Per Actor and add a safe Player Start.
+- [ ] Connect the existing walker and game mode to Explore locally and Join server menu choices.
+- [ ] Package the Game and Server targets using the same 5.8.4 source build. Test on a clean machine with networking disabled, then connect two clients to a separate host. Verify movement in both directions and recovery after disconnect.
+
+### Survey reference
+
+- [ ] Follow the [GIS workflow](../gis/README.md). Compare bare-earth elevation, road centerlines, building footprints, aerial imagery and LiDAR capture dates. Identify missing coverage explicitly. Parcel lines alone cannot establish house outlines.
+- [ ] Pick one permanent origin for the town. Proposed local axes are X east, Y south, Z up. For metric coordinates subtract the origin, invert northing and multiply by 100 for Unreal centimeters. Check the transform with three non-collinear known points plus a measured road distance and elevation difference.
+- [ ] Record residual errors and set tolerances based on source resolution. Reject mirrored, shifted or vertically misaligned layers before detailing. Retain a shared grid and overlapping edge samples for adjacent landscapes.
+
+### Street accuracy checks
+
+- [ ] Import terrain and fit road splines to actual grades. Check pavement width, shoulders, drainage, intersections, driveway slopes and walkable collision.
+- [ ] Block out every visible house using footprint, orientation, eave and ridge estimates. Compare rooflines, setbacks, garage placement, siding and porch shapes against permitted street-level references. Mark inferred features and omit personal details.
+- [ ] Build modular exterior pieces and refine distinctive houses individually. Use seeded PCG for vegetation with road and building exclusions. Preserve hand-placed landmarks on separate Data Layers.
+- [ ] Capture repeatable street views at the entrance, midpoint and far end. Compare silhouettes and sightlines against dated references. Publish in-game views in the [changelog](changelog/index.html).
+
+### Expansion checks
+
+- [ ] Walk the route offline and online. Check spawning, ground contact, visible seams, missing assets and server collision. Reimport one changed source and verify manual edits survive.
+- [ ] Profile frame time, memory, download size, server tick time and traffic. Evaluate Nanite for detailed static meshes, Lumen for lighting and HLODs for distant blocks against measured budgets.
+- [ ] Add a neighboring tile using the same origin. Cross the boundary with two players moving apart and back together. Verify streaming, roads and terrain before expanding farther.
+
+### Characters, items and interaction
+
+- [x] Server-owned inventory (replicated list and held item), pickups placed in 62 Alene Lane, hotbar and focus label, tools that swing and break props, glass and house pieces. Bare hands punch.
+- [ ] Crouch pose. The engine's crouch animations belong to the Mover plugin's skeleton, not the Third Person template skeleton the project uses. Retarget or make the skeletons compatible in the editor, then add a crouch state to a project-owned Animation Blueprint. Until then crouching only lowers the camera and capsule.
+- [ ] Item sockets and swing. Tune hand attach rotation per item and replace the procedural wrist arc with proper tool swing animations.
+- [ ] Persist destruction on the server so late joiners and restarts see the same world. Repair or respawn rules.
+- [ ] Replace synthesized placeholder sounds with recorded cues per material.
+- [ ] Foliage. Evaluate the engine's Procedural Vegetation Editor and PCG (Experimental in 5.8) with free Nanite packs from Fab. Check each license, then generate species-matched trees from the GIS tree points with seeded PCG and building exclusions.
+- [ ] 62 Alene Lane interior: attic stairs and rooms are in. Basement and garage stay blocked on the grading and terrain-hole work above. Correct the ground-floor and second-floor room layout against the owner's description.
+
+### Vehicles (stage 1, local)
+- Done: `AGoffCar` (Chaos Vehicles, Epic's off-road car copied from the Vehicle template to `Content/Vehicles/OffroadCar`). Right click near it to enter; WASD, Space handbrake, H lights, F or right click to exit. Parked on Alene Lane by the 62 mailbox.
+- Open: handling and wheel tuning (values are first guesses), horn and engine sound, hitting and breaking props, damage, multiplayer prediction (needs Chaos physics prediction settings and a two-player test), a period-correct car model.
+- Open (vehicles): a visible driver. Needs a sitting animation retargeted to the project's mannequin skeleton (same editor-side retargeting step as the crouch pose), then show the driver in the seat and hide the walking body. Not started.
+
+
+### Releases and multiplayer
+- Done: `VERSION` file drives the build version. Join sends version and name; servers refuse mismatches and banned names or IPs. Admin commands (help, list, kick, ban, banip, unban, bans, say, stop) on the headless server console and the `~` console of a host. Players can be punched down for about two seconds, never killed. Main menu, pause menu, settings with key rebinding, LAN host and a LAN server list (UDP broadcast on port 7778), join by ip:port, credits.
+- Done: this engine distribution cannot build a dedicated server target, so the "server" is the same client build run headless (`-nullrhi -goffserver`).
+- Done: networked driving. The driver is not the car's controller. The walker rides on the car, sends pedal and wheel input, and the server owns the physics. Chaos physics prediction was tried and removed because it diverged.
+- Done: `tools/package.ps1` cooks and stages the client, then checks key assets are in the container. `tools/goff_release.py` publishes a GitHub release of content-addressed chunks. `launcher/GoffLauncher` (C#, WPF, .NET 8) is the real launcher: it checks GitHub releases (stable or pre-release), downloads only the missing chunks with parallel range requests, verifies every chunk by SHA-256, and offers Play, Host a server (headless), Verify files and settings. It updates itself through Velopack; `tools/package-launcher.ps1` builds the installer (`dist/launcher/OpenGoffstownLauncher-win-Setup.exe`). `GoffLauncher.exe --update-only` updates without a window. `launcher/goff_launcher.py` stays as a small command-line fallback. Tested end to end against a local release server: a second version downloaded one 4 MiB chunk of a 20 MB file and left an identical result. Nothing has been published to GitHub.
+- Open: clean-machine test of a packaged build; code-sign the launcher; two-player tests of punching and kicks; server config file (port, name, max players); persistent destruction on the server; check licenses in `CREDITS.md` before each public release. Epic's vehicle and mannequin content is committed with the project: decide before the repository is made public-facing.
+
+### Foliage at town scale
+- Done: the three tree meshes are Nanite. The woodland draws as one instanced batch per species from `gis/trees.py`, and hand-placed yard trees plant into the same batches (`AForest::Plant`).
+- Open, in order: (1) trunk collision proxies instead of triangle collision on every instance; (2) build the instance lists offline and load them without a ground trace per tree; (3) split the town into World Partition cells so only nearby trees load; (4) PCG or the Procedural Vegetation Editor for more species and understory; (5) test Nanite foliage on a few trees once its status in 5.8 is confirmed.

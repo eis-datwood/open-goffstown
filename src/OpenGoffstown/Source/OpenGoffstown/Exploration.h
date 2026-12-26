@@ -1,0 +1,145 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/GameModeBase.h"
+#include "Exploration.generated.h"
+
+UCLASS()
+class AExplorationMode : public AGameModeBase
+{
+    GENERATED_BODY()
+public:
+    AExplorationMode();
+    virtual void StartPlay() override;
+    virtual void PreLogin(const FString& Options,const FString& Address,const FUniqueNetIdRepl& UniqueId,FString& ErrorMessage) override;
+    virtual void PostLogin(APlayerController* NewPlayer) override;
+};
+
+class UCameraComponent;
+class USpringArmComponent;
+class UStaticMeshComponent;
+class UPrimitiveComponent;
+class USpotLightComponent;
+class UInventoryComponent;
+class UAnimSequenceBase;
+class UMaterialInstanceDynamic;
+class AGoffCar;
+
+UCLASS()
+class AWalker : public ACharacter
+{
+    GENERATED_BODY()
+public:
+    AWalker();
+    virtual void BeginPlay() override;
+    virtual void Tick(float Delta) override;
+    virtual void SetupPlayerInputComponent(UInputComponent* Input) override;
+    virtual void UnPossessed() override;
+    virtual void EndPlay(const EEndPlayReason::Type Reason) override;
+    virtual void PossessedBy(AController* NewController) override;
+    virtual void PawnClientRestart() override;
+    virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+    UInventoryComponent* GetInventory() const { return Inventory; }
+    // Set by the server while this walker rides in a car.
+    TWeakObjectPtr<AGoffCar> Ride;
+    // The loose item under the crosshair, if one is within reach.
+    class APickup* FocusedPickup() const;
+    // Server: a punch or swing from another player. Throws this player back and down for a moment.
+    void Knock(const FVector& Direction,float Damage);
+    // Re-applies the run/walk preference (after it is changed in Settings).
+    void ApplyRunSetting();
+    // Server: seated in a car. Replicated, because collision settings are not: every machine
+    // must turn this walker's capsule off, or it fights the car it rides in.
+    void SetSeated(bool bSeat) { bSeated = bSeat; ApplySeated(); }
+    // Server to the owning client after leaving a car: walking mode is restored there too,
+    // otherwise the client keeps the "seated" state and cannot move though the server can.
+    UFUNCTION(Client,Reliable) void ClientResumeWalking(FRotator Facing);
+    // Rebuilds the key bindings after the player changes them in Settings.
+    void RefreshControls() { if (InputComponent) SetupPlayerInputComponent(InputComponent); }
+private:
+    UPROPERTY(ReplicatedUsing=ApplyDowned) bool bDowned = false;
+    UPROPERTY(ReplicatedUsing=ApplySeated) bool bSeated = false;
+    UFUNCTION() void ApplySeated();
+    UFUNCTION() void ApplyDowned();
+    FTimerHandle GetUpTimer;
+    double NextUse = 0;
+    double LastLookAt = 0;
+    bool bTumbling = false;   // the car is on its side or roof: watch from outside instead
+    TWeakObjectPtr<AActor> LastCar;
+    bool bCarCam = false;     // camera follows the car's tilt while seated
+    UPROPERTY() TObjectPtr<class UInputMappingContext> Controls;
+    UPROPERTY() TObjectPtr<UCameraComponent> Eyes;
+    UPROPERTY() TObjectPtr<USpringArmComponent> Boom;
+    UPROPERTY() TObjectPtr<UInventoryComponent> Inventory;
+    UPROPERTY() TObjectPtr<USpotLightComponent> Beam;
+    UPROPERTY() TObjectPtr<USceneComponent> HandRoot;
+    UPROPERTY() TObjectPtr<USceneComponent> ViewRoot;
+    UPROPERTY() TArray<TObjectPtr<UPrimitiveComponent>> HeldParts;
+    UPROPERTY() TArray<TObjectPtr<UPrimitiveComponent>> ViewParts;
+    UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> Lenses;
+    UPROPERTY() TObjectPtr<UAnimSequenceBase> SwingAnim;
+    UPROPERTY() TObjectPtr<UAnimSequenceBase> ToolAnim;
+    TWeakObjectPtr<class APickup> Focus;
+    UPROPERTY(ReplicatedUsing=ApplySkin) uint8 Skin = 0;
+    UPROPERTY(ReplicatedUsing=ApplyHeld) bool bTorch = false;
+    bool bThirdPerson = false;
+    double BobPhase = 0;
+    double SwingStart = -100, SwingLength = .7, NextSwing = 0;
+    FTimerHandle StrikeTimer;
+
+    void TogglePerspective();
+    void FlipLook();
+    void OpenMenu();
+    void Axis(const struct FInputActionValue& Value, int32 Direction);
+    void Run(bool Enabled);
+    void Stoop(bool Down);
+    void Choose(int32 Slot);
+    void Cycle(int32 Step);
+    void CycleSkin();
+    UFUNCTION() void ApplySkin();
+    UFUNCTION() void ApplyHeld();
+    void RefreshHeld();
+    void ApplyView();
+    void ResolveStrike();
+    void Strike(const FHitResult& Hit, float Damage, const FVector& Direction);
+
+    UFUNCTION(Server,Reliable) void ServerRun(bool Running);
+    UFUNCTION(Server,Reliable) void ServerCarCommand(int32 Which);
+    void CarCommand(int32 Which) { ServerCarCommand(Which); }
+    UFUNCTION(Server,Reliable) void ServerDriveState(float Gas,float Brake,float Steer,bool Hand);
+    void SendDrive();
+    float SentGas = 0, SentBrake = 0, SentSteer = 0; bool bSentHand = false; double SentAt = 0;
+    UFUNCTION(Server,Reliable,BlueprintCallable) void ServerUse();
+    UFUNCTION(Server,Reliable) void ServerSelect(int32 Slot);
+    UFUNCTION(Server,Reliable) void ServerPrimary();
+    UFUNCTION(Server,Reliable) void ServerSetSkin(uint8 Value);
+    UFUNCTION(NetMulticast,Reliable) void MulticastSwing(float Length, bool bTool);
+    UFUNCTION(NetMulticast,Unreliable) void MulticastDent(AActor* Target, FName Component, int32 Instance,
+                                                           bool bWholeActor, float Amount, FVector_NetQuantize Point,
+                                                           FVector_NetQuantizeNormal Direction);
+    UFUNCTION(NetMulticast,Reliable) void MulticastBreak(AActor* Target, FName Component, int32 Instance,
+                                                          bool bWholeActor, FVector_NetQuantize Point,
+                                                          FVector_NetQuantizeNormal Direction);
+};
+
+UCLASS()
+class APilotHome : public AActor
+{
+    GENERATED_BODY()
+public:
+    APilotHome();
+    virtual void BeginPlay() override;
+    virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
+    void Use(AWalker* Walker);
+private:
+    UPROPERTY() TObjectPtr<UStaticMesh> Cube;
+    UPROPERTY() TObjectPtr<UMaterialInterface> Surface;
+    UPROPERTY() TObjectPtr<UMaterialInterface> Glass;
+    UPROPERTY() TObjectPtr<UStaticMeshComponent> Door;
+    UPROPERTY() TArray<TObjectPtr<class UPointLightComponent>> Lights;
+    UPROPERTY(ReplicatedUsing=ApplyState) bool Open = false;
+    UPROPERTY(ReplicatedUsing=ApplyState) bool Lit = true;
+    UFUNCTION() void ApplyState();
+    void Build();
+};

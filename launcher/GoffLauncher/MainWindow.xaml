@@ -1,0 +1,51 @@
+<Window x:Class="GoffLauncher.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Open Goffstown" Width="760" Height="520" MinWidth="640" MinHeight="460"
+        Background="{StaticResource Bg}" Foreground="{StaticResource Text}"
+        WindowStartupLocation="CenterScreen" FontFamily="Segoe UI" FontSize="13">
+    <Grid Margin="24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <StackPanel Grid.Row="0" Margin="0,0,0,14">
+            <TextBlock Text="OPEN GOFFSTOWN" FontSize="26" FontWeight="Bold" Foreground="{StaticResource Accent}"/>
+            <TextBlock x:Name="VersionText" Text="Checking for updates..." Foreground="{StaticResource Muted}" Margin="0,2,0,0"/>
+        </StackPanel>
+        <Border Grid.Row="1" Background="{StaticResource Panel}" CornerRadius="6" Padding="14">
+            <Grid>
+                <ScrollViewer x:Name="NotesView" VerticalScrollBarVisibility="Auto">
+                    <TextBlock x:Name="NotesText" TextWrapping="Wrap" Foreground="{StaticResource Text}"/>
+                </ScrollViewer>
+                <StackPanel x:Name="SettingsPanel" Visibility="Collapsed">
+                    <TextBlock Text="Install folder" Foreground="{StaticResource Muted}"/>
+                    <TextBox x:Name="InstallBox" Margin="0,3,0,10" Padding="6"/>
+                    <TextBlock Text="Player name (leave empty for a random one)" Foreground="{StaticResource Muted}"/>
+                    <TextBox x:Name="NameBox" Margin="0,3,0,10" Padding="6"/>
+                    <TextBlock Text="Server name (when hosting a server)" Foreground="{StaticResource Muted}"/>
+                    <TextBox x:Name="ServerBox" Margin="0,3,0,10" Padding="6"/>
+                    <TextBlock Text="Extra game arguments" Foreground="{StaticResource Muted}"/>
+                    <TextBox x:Name="ArgsBox" Margin="0,3,0,10" Padding="6"/>
+                    <CheckBox x:Name="PreBox" Content="Include pre-releases" Foreground="{StaticResource Text}" Margin="0,2,0,12"/>
+                    <Button Content="Save" Click="SaveSettings" HorizontalAlignment="Left"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+        <StackPanel Grid.Row="2" Margin="0,14,0,10">
+            <ProgressBar x:Name="Bar" Height="8" Minimum="0" Maximum="1" Background="#2A323B" Foreground="{StaticResource Accent}" BorderThickness="0"/>
+            <TextBlock x:Name="StatusText" Margin="0,6,0,0" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"/>
+        </StackPanel>
+        <DockPanel Grid.Row="3">
+            <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+                <Button x:Name="SettingsButton" Content="Settings" Click="ToggleSettings" Margin="0,0,8,0"/>
+                <Button x:Name="RepairButton" Content="Verify files" Click="Repair" Margin="0,0,8,0"/>
+                <Button x:Name="ServerButton" Content="Host a server" Click="HostServer"/>
+            </StackPanel>
+            <Button x:Name="PlayButton" Content="PLAY" Click="Play" DockPanel.Dock="Right" HorizontalAlignment="Right"
+                    Background="{StaticResource Accent}" Foreground="#14181D" FontWeight="Bold" FontSize="16" Padding="46,10"/>
+        </DockPanel>
+    </Grid>
+</Window>

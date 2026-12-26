@@ -1,0 +1,528 @@
+#include "GoffCar.h"
+#include "GoffSettings.h"
+#include "Exploration.h"
+#include "MapFeatures.h"
+#include "EngineUtils.h"
+#include "Camera/CameraComponent.h"
+#include "ChaosWheeledVehicleMovementComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Components/SpotLightComponent.h"
+#include "EnhancedInputComponent.h"
+#include "EnhancedInputSubsystems.h"
+#include "Engine/SkeletalMesh.h"
+#include "Engine/StaticMesh.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/Engine.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/SpringArmComponent.h"
+#include "InputMappingContext.h"
+#include "Net/UnrealNetwork.h"
+#include "UObject/ConstructorHelpers.h"
+
+namespace
+{
+    // Epic's off-road car from the Vehicle template (copied to Content/OffroadCar).
+    constexpr const TCHAR* BodyPath = TEXT("/Game/Vehicles/OffroadCar/SKM_Offroad.SKM_Offroad");
+    constexpr const TCHAR* AnimPath = TEXT("/Game/Vehicles/OffroadCar/Offroad_AnimBP.Offroad_AnimBP_C");
+}
+
+UGoffWheelFront::UGoffWheelFront()
+{
+    AxleType = EAxleType::Front;
+    WheelRadius = 39; WheelWidth = 28; WheelMass = 20;
+    bAffectedBySteering = true; MaxSteerAngle = 38;
+    bAffectedByEngine = true; bAffectedByBrake = true; bAffectedByHandbrake = false;
+    FrictionForceMultiplier = 3.f;
+    SuspensionMaxRaise = 10; SuspensionMaxDrop = 10;
+    SuspensionDampingRatio = .8f; SpringRate = 90;
+    MaxBrakeTorque = 3000;
+}
+
+UGoffWheelRear::UGoffWheelRear()
+{
+    AxleType = EAxleType::Rear;
+    WheelRadius = 39; WheelWidth = 28; WheelMass = 20;
+    bAffectedBySteering = false;
+    bAffectedByEngine = true; bAffectedByBrake = true; bAffectedByHandbrake = true;
+    FrictionForceMultiplier = 4.f;
+    SuspensionMaxRaise = 10; SuspensionMaxDrop = 10;
+    SuspensionDampingRatio = .8f; SpringRate = 90;
+    MaxBrakeTorque = 3000; MaxHandBrakeTorque = 6000;
+}
+
+namespace
+{
+    FCarSpec Buggy()
+    {
+        return {BodyPath,AnimPath,TEXT("/Game/Vehicles/OffroadCar/SM_Offroad_Body.SM_Offroad_Body"),nullptr,
+                TEXT("/Game/Vehicles/OffroadCar/SM_Offroad_Tire.SM_Offroad_Tire"),
+                {TEXT("PhysWheel_FL"),TEXT("PhysWheel_FR"),TEXT("PhysWheel_BL"),TEXT("PhysWheel_BR")},
+                {TEXT("VisWheel_FL"),TEXT("VisWheel_FR"),TEXT("VisWheel_BL"),TEXT("VisWheel_BR")},
+                .75,FVector(-10,-35,185),150,230,60,1700,UGoffWheelFront::StaticClass(),UGoffWheelRear::StaticClass(),0};
+    }
+    FCarSpec Sports()
+    {
+        return {TEXT("/Game/Vehicles/SportsCar/SKM_SportsCar.SKM_SportsCar"),
+                TEXT("/Game/Vehicles/SportsCar/ABP_SportsCar.ABP_SportsCar_C"),
+                TEXT("/Game/Vehicles/SportsCar/SM_SportsCar.SM_SportsCar"),
+                TEXT("/Game/Vehicles/SportsCar/SM_SportsCar_Glass.SM_SportsCar_Glass"),
+                TEXT("/Game/Vehicles/SportsCar/SM_SportsCar_Wheel.SM_SportsCar_Wheel"),
+                {TEXT("Phys_Wheel_FL"),TEXT("Phys_Wheel_FR"),TEXT("Phys_Wheel_BL"),TEXT("Phys_Wheel_BR")},
+                {TEXT("Phys_Wheel_FL"),TEXT("Phys_Wheel_FR"),TEXT("Phys_Wheel_BL"),TEXT("Phys_Wheel_BR")},
+                1.0,FVector(30,-25,130),70,210,50,1500,UGoffSportsWheelFront::StaticClass(),UGoffSportsWheelRear::StaticClass(),90,2.3f};
+    }
+}
+
+UGoffSportsWheelFront::UGoffSportsWheelFront() { WheelRadius = 34; WheelWidth = 24; SuspensionMaxRaise = 8; SuspensionMaxDrop = 10; SpringRate = 140; }
+UGoffSportsWheelRear::UGoffSportsWheelRear() { WheelRadius = 34; WheelWidth = 26; SuspensionMaxRaise = 8; SuspensionMaxDrop = 10; SpringRate = 140; }
+
+AGoffSportsCar::AGoffSportsCar(const FObjectInitializer& Init) : Super(Init,Sports()) {}
+AGoffCar::AGoffCar(const FObjectInitializer& Init) : AGoffCar(Init,Buggy()) {}
+
+AGoffCar::AGoffCar(const FObjectInitializer& Init, const FCarSpec& Spec) : Super(Init.SetDefaultSubobjectClass<UGoffVehicleMovement>(AWheeledVehiclePawn::VehicleMovementComponentName))
+{
+    ConstructorHelpers::FObjectFinder<USkeletalMesh> Body(Spec.Body);
+    ConstructorHelpers::FClassFinder<UAnimInstance> Anim(Spec.Anim);
+    if (Body.Succeeded()) GetMesh()->SetSkeletalMesh(Body.Object);
+    if (Anim.Succeeded()) GetMesh()->SetAnimInstanceClass(Anim.Class);
+    // The skeletal mesh is suspension and wheels only. The body is a separate mesh.
+    ConstructorHelpers::FObjectFinder<UStaticMesh> Shell(Spec.Hull);
+    Hull = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Hull"));
+    Hull->SetupAttachment(GetMesh());
+    Hull->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    if (Shell.Succeeded()) Hull->SetStaticMesh(Shell.Object);
+    if (Spec.Glass)
+    {
+        ConstructorHelpers::FObjectFinder<UStaticMesh> Panes(Spec.Glass);
+        auto* Windows = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Windows"));
+        Windows->SetupAttachment(GetMesh());
+        Windows->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        if (Panes.Succeeded()) Windows->SetStaticMesh(Panes.Object);
+    }
+    // Epic's buggy is nearly 3 m wide, so it is scaled to fit Alene Lane.
+    GetMesh()->SetRelativeScale3D(FVector(Spec.Scale));
+    SeatPos = Spec.Seat; BoomRest = Spec.BoomHeight;
+    // The base class leaves physics off (the template turns it on in Blueprint).
+    GetMesh()->BodyInstance.bSimulatePhysics = true;
+    // Tires ride on the visual wheel bones the animation drives.
+    ConstructorHelpers::FObjectFinder<UStaticMesh> Tire(Spec.Tire);
+    const TCHAR* const* Visual = Spec.VisBones;
+    for (int32 I=0;I<4;++I)
+    {
+        auto* Rubber = CreateDefaultSubobject<UStaticMeshComponent>(*FString::Printf(TEXT("Tire%d"),I));
+        Rubber->SetupAttachment(GetMesh(),Visual[I]);
+        Rubber->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Rubber->SetRelativeRotation(FRotator(0,Spec.TireYaw + (I % 2 ? 180 : 0),0));
+        if (Tire.Succeeded()) Rubber->SetStaticMesh(Tire.Object);
+    }
+    PrimaryActorTick.bCanEverTick = true;
+    PrimaryActorTick.bStartWithTickEnabled = true;
+    bReplicates = true;
+    SetNetUpdateFrequency(60.f);      // smoother car for other screens
+    SetMinNetUpdateFrequency(30.f);
+    SetReplicateMovement(true);
+
+    auto* Move = CastChecked<UChaosWheeledVehicleMovementComponent>(GetVehicleMovement());
+    const TCHAR* const* Bones = Spec.PhysBones;
+    Move->WheelSetups.SetNum(4);
+    for (int32 I=0;I<4;++I)
+    {
+        Move->WheelSetups[I].BoneName = Bones[I];
+        Move->WheelSetups[I].WheelClass = I < 2 ? Spec.Front : Spec.Rear;
+    }
+    Move->DifferentialSetup.DifferentialType = EVehicleDifferential::AllWheelDrive;
+    // An empty torque curve means no torque at all, so give it a plain engine curve.
+    FRichCurve* Curve = Move->EngineSetup.TorqueCurve.GetRichCurve();
+    Curve->Reset();
+    const float Pull[][2] = {{0,.9f},{1500,.95f},{3000,1.f},{4500,.85f},{5500,.5f}};
+    for (const auto& Key : Pull) Curve->AddKey(Key[0],Key[1]);
+    Move->EngineSetup.MaxTorque = 800;
+    Move->EngineSetup.MaxRPM = 5500;
+    Move->EngineSetup.EngineRevUpMOI = 1.5f;
+    Move->bReverseAsBrake = true;
+    Move->Mass = Spec.Mass;
+    Move->DragCoefficient = .4f/Spec.Speed;
+    Move->TransmissionSetup.FinalRatio = 4.f/Spec.Speed;   // taller gearing = higher top speed
+    Move->EngineSetup.MaxTorque *= FMath::Sqrt(Spec.Speed); // keeps some pull despite the taller gears
+    // Steady handling: more drive to the front, steering that eases off with speed.
+    Move->DifferentialSetup.FrontRearSplit = .4f;
+    FRichCurve* Lock = Move->SteeringSetup.SteeringCurve.GetRichCurve();
+    Lock->Reset();
+    const float Eased[][2] = {{0,1.f},{15,.7f},{40,.35f},{80,.2f},{120,.12f}};
+    for (const auto& Key : Eased) Lock->AddKey(Key[0],Key[1]);
+
+    Boom = CreateDefaultSubobject<USpringArmComponent>(TEXT("Boom"));
+    Boom->SetupAttachment(GetMesh());
+    Boom->TargetArmLength = 650;
+    Boom->SetRelativeLocation(FVector(0,0,Spec.BoomHeight));
+    Boom->SocketOffset = FVector(0,0,70);
+    Boom->bUsePawnControlRotation = true;
+    // The chase pivot follows the car's position but stays upright in the world, so a car
+    // on its roof does not drag the camera underground.
+    Boom->SetUsingAbsoluteLocation(true);
+    Boom->bEnableCameraLag = true;
+    Boom->CameraLagSpeed = 8;
+    Boom->bDoCollisionTest = true;
+    Eyes = CreateDefaultSubobject<UCameraComponent>(TEXT("Eyes"));
+    Eyes->SetupAttachment(Boom);
+    Eyes->PostProcessSettings.bOverride_MotionBlurAmount = true;
+    Eyes->PostProcessSettings.MotionBlurAmount = 0;
+
+    for (double Side : {-60.,60.})
+    {
+        USpotLightComponent* Lamp = CreateDefaultSubobject<USpotLightComponent>(*FString::Printf(TEXT("Lamp%d"),Side<0));
+        Lamp->SetupAttachment(GetMesh());
+        Lamp->SetRelativeLocation(FVector(Spec.HeadX,Side,Spec.HeadZ));
+        Lamp->SetIntensityUnits(ELightUnits::Candelas);
+        Lamp->SetIntensity(30000);
+        Lamp->SetAttenuationRadius(4500);
+        Lamp->SetInnerConeAngle(12);
+        Lamp->SetOuterConeAngle(32);
+        Lamp->SetVisibility(false);
+        Lamps.Add(Lamp);
+    }
+}
+
+void AGoffCar::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+    Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+    DOREPLIFETIME(AGoffCar,Driver);
+    DOREPLIFETIME(AGoffCar,Passenger);
+    DOREPLIFETIME(AGoffCar,bLamps);
+}
+
+float AGoffCar::SpeedKmh() const { return FMath::Abs(GetVehicleMovement()->GetForwardSpeed())*.036f; }
+
+void AGoffCar::PossessedBy(AController* NewController)
+{
+    Super::PossessedBy(NewController);
+    if (auto* PC = Cast<APlayerController>(NewController))
+        PC->SetControlRotation(FRotator(-15,GetActorRotation().Yaw,0));
+    // Leaving sets the parking brake; getting back in must release it, or the wheels
+    // spin against it until Space is tapped.
+    Gas = Brake = Steer = 0; bHand = false;
+    GetVehicleMovement()->SetHandbrakeInput(false);
+}
+
+void AGoffCar::UnPossessed()
+{
+    if (auto* PC = Cast<APlayerController>(Controller))
+        if (auto* Sub = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PC->GetLocalPlayer()))
+            if (Controls) Sub->RemoveMappingContext(Controls);
+    Super::UnPossessed();
+    Gas = Brake = Steer = 0; bHand = true;
+    GetVehicleMovement()->SetThrottleInput(0);
+    GetVehicleMovement()->SetBrakeInput(0);
+    GetVehicleMovement()->SetSteeringInput(0);
+    GetVehicleMovement()->SetHandbrakeInput(true);
+}
+
+void AGoffCar::SetupPlayerInputComponent(UInputComponent* Input)
+{
+    Super::SetupPlayerInputComponent(Input);
+    auto* Player = CastChecked<APlayerController>(Controller)->GetLocalPlayer();
+    auto* Subsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(Player);
+    auto* Bindings = CastChecked<UEnhancedInputComponent>(Input);
+    if (!Subsystem) return;
+    if (Controls) Subsystem->RemoveMappingContext(Controls);
+    Bindings->ClearBindingsForObject(this);
+    Controls = NewObject<UInputMappingContext>(this);
+    auto Action = [&](FKey Key)
+    {
+        auto* A = NewObject<UInputAction>(Controls);
+        A->ValueType = EInputActionValueType::Axis1D;
+        Controls->MapKey(A,Key);
+        return A;
+    };
+    // Which: 0 gas, 1 brake/reverse, 2 left, 3 right, 4 handbrake.
+    using GoffSettings::EBind;
+    const TPair<FKey,int32> Keys[] = {{GoffSettings::Key(EBind::Forward),0},{EKeys::Up,0},{GoffSettings::Key(EBind::Back),1},{EKeys::Down,1},
+                                      {GoffSettings::Key(EBind::Left),2},{EKeys::Left,2},{GoffSettings::Key(EBind::Right),3},{EKeys::Right,3},{GoffSettings::Key(EBind::Jump),4}};
+    for (const auto& Pair : Keys)
+    {
+        auto* A = Action(Pair.Key);
+        Bindings->BindAction(A,ETriggerEvent::Started,this,&AGoffCar::Drive,Pair.Value,true);
+        Bindings->BindAction(A,ETriggerEvent::Completed,this,&AGoffCar::Drive,Pair.Value,false);
+    }
+    Bindings->BindAction(Action(EKeys::MouseX),ETriggerEvent::Triggered,this,&AGoffCar::Axis,0);
+    Bindings->BindAction(Action(EKeys::MouseY),ETriggerEvent::Triggered,this,&AGoffCar::Axis,1);
+    Bindings->BindAction(Action(GoffSettings::Key(EBind::Leave)),ETriggerEvent::Started,this,&AGoffCar::Leave);
+    Bindings->BindAction(Action(GoffSettings::Key(EBind::Use)),ETriggerEvent::Started,this,&AGoffCar::Leave);
+    Bindings->BindAction(Action(GoffSettings::Key(EBind::View)),ETriggerEvent::Started,this,&AGoffCar::ToggleView);
+    Bindings->BindAction(Action(GoffSettings::Key(EBind::Flip)),ETriggerEvent::Started,this,&AGoffCar::ServerRight);
+    Bindings->BindAction(Action(GoffSettings::Key(EBind::Home)),ETriggerEvent::Started,this,&AGoffCar::ServerHome);
+    Bindings->BindAction(Action(GoffSettings::Key(EBind::Lights)),ETriggerEvent::Started,this,&AGoffCar::Lights);
+    Subsystem->AddMappingContext(Controls,0);
+}
+
+
+
+void AGoffCar::Axis(const FInputActionValue& Value,int32 Direction)
+{
+    const float Amount = Value.Get<float>();
+    if (FMath::Abs(Amount) > .01f) LastLook = GetWorld()->GetTimeSeconds();
+    if (bSeatView)
+    {
+        // Head turn inside the cabin, in the car's own frame so the view rolls with it.
+        if (Direction == 0) SeatLook.Yaw = FMath::Clamp(SeatLook.Yaw + Amount*.7,-140.,140.);
+        else SeatLook.Pitch = FMath::Clamp(SeatLook.Pitch - Amount*.7,-75.,75.);
+        return;
+    }
+    if (Direction == 0) AddControllerYawInput(Amount);
+    else AddControllerPitchInput(GoffSettings::bInvertLook ? Amount : -Amount);
+}
+
+void AGoffCar::Drive(int32 Which,bool Down)
+{
+    const float On = Down ? 1.f : 0.f;
+    switch (Which)
+    {
+        case 0: Gas = On; break;
+        case 1: Brake = On; break;
+        case 2: Steer = Down ? -1.f : (Steer < 0 ? 0.f : Steer); break;
+        case 3: Steer = Down ? 1.f : (Steer > 0 ? 0.f : Steer); break;
+        case 4: bHand = Down; break;
+    }
+}
+
+void AGoffCar::Tick(float Delta)
+{
+    Super::Tick(Delta);
+    // Only the machine that is driving sets the inputs. The engine sends them to the server,
+    // and the server must not overwrite them with its own idle zeros.
+    if (IsLocallyControlled() || (HasAuthority() && Driver && !GetController()))
+    {
+        // Ease the wheel toward the key instead of snapping to full lock.
+        SteerNow = FMath::FInterpConstantTo(SteerNow,Steer,Delta,Steer == 0 ? 4.f : 2.2f);
+        auto* Move = GetVehicleMovement();
+        Move->SetThrottleInput(Gas);
+        Move->SetBrakeInput(Brake);
+        Move->SetSteeringInput(SteerNow);
+        Move->SetHandbrakeInput(bHand);
+    }
+    else if (!GetController() && !IsValid(Driver))
+    {
+        // Parked and empty: every wheel locked, so a push or a bump cannot spin them freely.
+        auto* Move = GetVehicleMovement();
+        Move->SetThrottleInput(0); Move->SetSteeringInput(0);
+        Move->SetBrakeInput(1); Move->SetHandbrakeInput(true);
+    }
+    // Like most driving games: after a moment without mouse input the view swings back
+    // behind (or ahead of) the car so you can see where you are going.
+    if (!bSeatView) Boom->SetWorldLocation(GetMesh()->GetComponentLocation() + FVector(0,0,BoomRest));
+    if (bSeatView)
+    {
+        if (auto* PC = Cast<APlayerController>(Controller); PC && PC->IsLocalController())
+        {
+            float Dx = 0, Dy = 0;
+            PC->GetInputMouseDelta(Dx,Dy);
+            if (FMath::Abs(Dx) + FMath::Abs(Dy) > .01f) LastLook = GetWorld()->GetTimeSeconds();
+            if (GetWorld()->GetTimeSeconds() - LastLook > 1.2 && SpeedKmh() > 2)
+                SeatLook = FMath::RInterpTo(SeatLook,FRotator(-3,0,0),Delta,2.5f);
+        }
+        Boom->SetRelativeRotation(SeatLook);
+    }
+    else if (auto* PC = Cast<APlayerController>(Controller); PC && PC->IsLocalController()
+        && SpeedKmh() > 2)
+    {
+        float Dx = 0, Dy = 0;
+        PC->GetInputMouseDelta(Dx,Dy);
+        if (FMath::Abs(Dx) + FMath::Abs(Dy) > .01f) LastLook = GetWorld()->GetTimeSeconds();
+        if (GetWorld()->GetTimeSeconds() - LastLook > 1.2)
+        {
+        const FRotator Now = PC->GetControlRotation();
+        const FRotator Goal(bSeatView ? -3 : -15,GetActorRotation().Yaw,0);
+        PC->SetControlRotation(FMath::RInterpTo(Now,Goal,Delta,2.5f));
+        }
+    }
+    // Mailboxes give way to a car at speed: it ploughs through and they burst apart.
+    if (HasAuthority() && SpeedKmh() > 12)
+    {
+        const FTransform Frame = GetActorTransform();
+        const FVector Velocity = GetVelocity();
+        for (TActorIterator<AMailbox> It(GetWorld());It;++It)
+        {
+            if (It->IsSmashed()) continue;
+            const FVector Local = Frame.InverseTransformPositionNoScale(It->GetActorLocation());
+            if (FMath::Abs(Local.X) < 330 && FMath::Abs(Local.Y) < 150 && FMath::Abs(Local.Z) < 220)
+                It->Smash(Velocity.GetSafeNormal() + FVector(0,0,.4),FMath::Clamp(SpeedKmh()/40,.6f,2.5f));
+        }
+    }
+    // Righting a flipped car: after it has sat on its side or roof for a while (or when R is
+    // pressed) it is eased upright over a moment instead of being snapped.
+    if (HasAuthority())
+    {
+        const bool bFlipped = GetActorUpVector().Z < .35 && SpeedKmh() < 8;
+        FlippedFor = bFlipped ? FlippedFor + Delta : 0;
+        if (RightT < 0 && (Controller || IsValid(Driver) || IsValid(Passenger)) && FlippedFor > 1.5) StartRight();
+        if (RightT >= 0)
+        {
+            RightT += Delta/.8f;
+            const float A = FMath::SmoothStep(0.f,1.f,FMath::Min(RightT,1.f));
+            const FQuat Turn = FQuat::Slerp(RightFrom,FQuat(FRotator(0,RightFrom.Rotator().Yaw,0)),A);
+            const FVector Where = RightAt + FVector(0,0,110*FMath::Sin(A*PI) + 40*A);
+            SetActorLocationAndRotation(Where,Turn,false,nullptr,ETeleportType::TeleportPhysics);
+            GetMesh()->SetPhysicsLinearVelocity(FVector::ZeroVector);
+            GetMesh()->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+            if (RightT >= 1) { RightT = -1; FlippedFor = 0; }
+        }
+    }
+}
+
+void AGoffCar::ToggleView()
+{
+    bSeatView = !bSeatView;
+    Boom->SetUsingAbsoluteLocation(!bSeatView);
+    // Seat view puts the camera at the driver's head, chase view rides behind.
+    Boom->SetRelativeLocation(bSeatView ? SeatPos : FVector(0,0,BoomRest));
+    Boom->TargetArmLength = bSeatView ? 0 : 650;
+    Boom->SocketOffset = bSeatView ? FVector::ZeroVector : FVector(0,0,70);
+    Boom->bEnableCameraLag = !bSeatView;
+    // In the seat the camera is bolted to the car and turns with it, even upside down.
+    Boom->bUsePawnControlRotation = !bSeatView;
+    if (bSeatView) SeatLook = FRotator(-3,0,0);
+    else Boom->SetRelativeRotation(FRotator::ZeroRotator);
+}
+
+void AGoffCar::BeginPlay()
+{
+    Super::BeginPlay();
+    Home = GetActorTransform();   // where it was parked, for the return key
+}
+
+void AGoffCar::StartRight()
+{
+    if (RightT >= 0) return;
+    RightT = 0;
+    RightFrom = GetActorQuat();
+    RightAt = GetActorLocation();
+    // Upright but wedged: back out a couple of meters as it is lifted.
+    if (GetActorUpVector().Z >= .35) RightAt -= GetActorForwardVector()*250;
+}
+
+void AGoffCar::ServerHome_Implementation()
+{
+    RightT = -1; FlippedFor = 0;
+    SetActorTransform(Home,false,nullptr,ETeleportType::TeleportPhysics);
+    GetMesh()->SetPhysicsLinearVelocity(FVector::ZeroVector);
+    GetMesh()->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+}
+
+void AGoffCar::ServerRight_Implementation() { StartRight(); }
+
+void AGoffCar::NetCommand(int32 Which)
+{
+    if (Which == 0) StartRight();
+    else if (Which == 1) ServerHome_Implementation();
+    else ServerLamps_Implementation(!bLamps);
+}
+
+void AGoffCar::Lights() { ServerLamps(!bLamps); }
+void AGoffCar::ServerLamps_Implementation(bool On) { bLamps = On; ApplyLamps(); }
+void AGoffCar::ApplyLamps() { for (auto& Lamp : Lamps) Lamp->SetVisibility(bLamps); }
+
+void AGoffCar::PawnClientRestart()
+{
+    Super::PawnClientRestart();
+    LocalBoardedAt = FPlatformTime::Seconds();
+    UE_LOG(LogTemp,Display,TEXT("Car: client took the wheel (local=%d, input=%d)"),IsLocallyControlled(),InputComponent != nullptr);
+}
+
+void AGoffCar::Release(AWalker* Walker)
+{
+    if (!HasAuthority()) return;
+    if (Walker == Driver)
+    {
+        Driver = nullptr;
+        if (!GetController())
+        {
+            Gas = Brake = Steer = SteerNow = 0; bHand = true;
+            GetVehicleMovement()->SetThrottleInput(0); GetVehicleMovement()->SetBrakeInput(0);
+            GetVehicleMovement()->SetSteeringInput(0); GetVehicleMovement()->SetHandbrakeInput(true);
+        }
+    }
+    if (Walker == Passenger) Passenger = nullptr;
+}
+
+void AGoffCar::Enter(AWalker* Walker)
+{
+    if (!HasAuthority() || !Walker) return;
+    BoardedAt = GetWorld()->GetTimeSeconds();
+    auto* PC = Cast<APlayerController>(Walker->GetController());
+    if (!PC) return;
+    // Whichever side of the car you walked up to decides the seat. The driver's seat is on
+    // the left (US cars); anyone on the right rides along.
+    const bool bLeft = FVector::DotProduct(Walker->GetActorLocation() - GetActorLocation(),GetActorRightVector()) < 0;
+    Walker->SetActorEnableCollision(false);
+    Walker->SetSeated(true);
+    Walker->SetActorHiddenInGame(true);
+    Walker->GetCharacterMovement()->DisableMovement();
+    Walker->Ride = this;
+    if (bLeft)
+    {
+        if (IsValid(Driver)) { Walker->SetActorEnableCollision(true); Walker->SetSeated(false); Walker->SetActorHiddenInGame(false);
+                      Walker->GetCharacterMovement()->SetMovementMode(MOVE_Walking); Walker->Ride = nullptr; return; }
+        Driver = Walker;
+        if (GetNetMode() == NM_Standalone) PC->Possess(this);   // single player keeps the chase camera
+        else
+        {
+            Walker->AttachToComponent(GetMesh(),FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+            Walker->SetActorRelativeLocation(FVector(SeatPos.X,SeatPos.Y,SeatPos.Z-70));
+        }
+    }
+    else
+    {
+        if (IsValid(Passenger)) { Walker->SetActorEnableCollision(true); Walker->SetSeated(false); Walker->SetActorHiddenInGame(false);
+                         Walker->GetCharacterMovement()->SetMovementMode(MOVE_Walking); Walker->Ride = nullptr; return; }
+        Passenger = Walker;
+        // Sit in the right seat. The walker keeps its own camera, so the passenger can look around.
+        Walker->AttachToComponent(GetMesh(),FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+        Walker->SetActorRelativeLocation(FVector(SeatPos.X,-SeatPos.Y,SeatPos.Z-70));
+        PC->SetControlRotation(FRotator(0,GetActorRotation().Yaw,0));
+    }
+}
+
+void AGoffCar::Leave() { if (FPlatformTime::Seconds() - LocalBoardedAt < .7) return; ServerLeave(); }
+
+void AGoffCar::ServerLeave_Implementation() { if (GetWorld()->GetTimeSeconds() - BoardedAt < .6) return; Exit(Driver); }
+
+void AGoffCar::Exit(AWalker* Walker)
+{
+    if (!HasAuthority() || !Walker) return;
+    const bool bDriver = Walker == Driver;
+    // Step out on your own side, onto whatever ground is there.
+    const FVector Side = GetActorLocation() + GetActorRightVector()*(bDriver ? -260 : 260);
+    FVector Spot = Side + FVector(0,0,100);
+    FHitResult Ground;
+    FCollisionQueryParams Ignore(NAME_None,false,this);
+    Ignore.AddIgnoredActor(Walker);
+    if (GetWorld()->LineTraceSingleByChannel(Ground,Side + FVector(0,0,300),Side - FVector(0,0,800),ECC_WorldStatic,Ignore))
+        Spot = Ground.ImpactPoint + FVector(0,0,Walker->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 4);
+    const FRotator Facing(0,GetActorRotation().Yaw,0);
+    Walker->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+    Walker->SetActorScale3D(FVector::OneVector);
+    Walker->SetActorLocationAndRotation(Spot,Facing,false,nullptr,ETeleportType::TeleportPhysics);
+    Walker->SetActorEnableCollision(true);
+    Walker->SetSeated(false);
+    Walker->SetActorHiddenInGame(false);
+    Walker->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+    Walker->Ride = nullptr;
+    Walker->ForceNetUpdate();
+    auto* PC = Cast<APlayerController>(bDriver && GetController() ? GetController() : Walker->GetController());
+    if (bDriver)
+    {
+        Driver = nullptr;
+        if (GetController()) { if (PC) PC->Possess(Walker); }
+        else
+        {
+            Gas = Brake = Steer = SteerNow = 0; bHand = true;
+            GetVehicleMovement()->SetThrottleInput(0); GetVehicleMovement()->SetBrakeInput(0);
+            GetVehicleMovement()->SetSteeringInput(0); GetVehicleMovement()->SetHandbrakeInput(true);
+        }
+    }
+    else Passenger = nullptr;
+    if (PC) PC->SetControlRotation(Facing);
+    Walker->ClientResumeWalking(Facing);
+}

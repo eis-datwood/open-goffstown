@@ -1,0 +1,16 @@
+{
+    "FileVersion": 3,
+    "EngineAssociation": "5.8",
+    "Category": "Games",
+    "Description": "Explore Goffstown, New Hampshire.",
+    "Plugins": [
+        { "Name": "ProceduralMeshComponent", "Enabled": true },
+        { "Name": "EnhancedInput", "Enabled": true },
+        { "Name": "ControlRig", "Enabled": true },
+        { "Name": "ChaosVehiclesPlugin", "Enabled": true }
+    ],
+    "Modules": [
+        { "Name": "OpenGoffstown", "Type": "Runtime", "LoadingPhase": "Default" },
+        { "Name": "GoffstownTools", "Type": "Editor", "LoadingPhase": "Default" }
+    ]
+}

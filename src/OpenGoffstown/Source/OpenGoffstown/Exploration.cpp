@@ -1,0 +1,970 @@
+#include "Exploration.h"
+#include "GoffNet.h"
+#include "GoffLan.h"
+#include "GoffMenu.h"
+#include "GoffSettings.h"
+#include "GameFramework/PlayerState.h"
+#include "MapFeatures.h"
+#include "ColonialHouse.h"
+#include "Landscaping.h"
+#include "Inventory.h"
+#include "GoffHUD.h"
+#include "GoffCar.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Components/SpotLightComponent.h"
+#include "Engine/SkeletalMesh.h"
+#include "Engine/StaticMeshActor.h"
+#include "Net/UnrealNetwork.h"
+#include "TimerManager.h"
+#include "Kismet/GameplayStatics.h"
+#include "Sound/SoundAttenuation.h"
+#include "Sound/SoundWaveProcedural.h"
+#include "UObject/StrongObjectPtr.h"
+#include "Engine/Engine.h"
+#include "Camera/CameraComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "GameFramework/SpringArmComponent.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Components/CapsuleComponent.h"
+#include "EngineUtils.h"
+#include "EnhancedInputComponent.h"
+#include "EnhancedInputSubsystems.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "InputMappingContext.h"
+
+AExplorationMode::AExplorationMode()
+{
+    DefaultPawnClass = AWalker::StaticClass();
+    HUDClass = AGoffHUD::StaticClass();
+}
+
+void AExplorationMode::PreLogin(const FString& Options,const FString& Address,const FUniqueNetIdRepl& UniqueId,FString& ErrorMessage)
+{
+    Super::PreLogin(Options,Address,UniqueId,ErrorMessage);
+    if (ErrorMessage.IsEmpty()) ErrorMessage = GoffNet::CheckJoin(Options,Address);
+}
+
+void AExplorationMode::PostLogin(APlayerController* NewPlayer)
+{
+    Super::PostLogin(NewPlayer);
+    if (NewPlayer->IsLocalController() && NewPlayer->PlayerState)
+    {
+        // The host is named like any joiner, never after the computer. A headless server's own
+        // stand-in player is hidden and out of the way.
+        const bool bHeadless = GoffNet::IsHeadlessHost();
+        NewPlayer->PlayerState->SetPlayerName(bHeadless ? TEXT("[Server]") : GoffNet::LocalPlayerName());
+        if (bHeadless && NewPlayer->GetPawn())
+        {
+            NewPlayer->GetPawn()->SetActorHiddenInGame(true);
+            NewPlayer->GetPawn()->SetActorEnableCollision(false);
+        }
+    }
+    UE_LOG(LogTemp,Display,TEXT("Joined: %s"),NewPlayer->PlayerState ? *NewPlayer->PlayerState->GetPlayerName() : TEXT("?"));
+}
+
+void AExplorationMode::StartPlay()
+{
+    Super::StartPlay();
+    if (GetNetMode() != NM_Client) { GoffNet::StartAdmin(); GoffLan::StartAnnouncing(); }
+    const FString Map = GetWorld()->GetMapName();
+    if (Map.Contains(TEXT("Alene")))
+        GetWorld()->SpawnActor<AMapBoundary>(FVector::ZeroVector,FRotator::ZeroRotator);
+    if (Map.EndsWith(TEXT("AleneTown")))
+    {
+        // The facade faces Alene Lane to the west. Origin is the front door threshold.
+        GetWorld()->SpawnActor<APilotHome>(FVector(6781,6109,3362),FRotator(0,-102.5,0));
+        AColonialHouse::SpawnAll(GetWorld());
+        GetWorld()->SpawnActor<AForest>(FVector::ZeroVector,FRotator::ZeroRotator);   // before the yard, which plants into it
+        GetWorld()->SpawnActor<AYardPlanting>(FVector::ZeroVector,FRotator::ZeroRotator);
+        GetWorld()->SpawnActor<APowerLines>(FVector::ZeroVector,FRotator::ZeroRotator);
+        GetWorld()->SpawnActor<ATransmissionLine>(FVector::ZeroVector,FRotator::ZeroRotator);
+        // The sports car sits at the foot of the driveway of 62 Alene Lane beside the garage, nose toward the road.
+        {
+            // Measured in the game by standing at the car's nose and typing GoffPos.
+            const FVector Spot(7412,4290,3199);
+            const FTransform Frame(FRotator::ZeroRotator,Spot);
+            // Stand on the pavement, not on a tree crown or a roof: take the lowest upward-facing
+            // surface within a few meters of the house floor.
+            TArray<FHitResult> Hits;
+            FCollisionQueryParams Query(SCENE_QUERY_STAT(CarSpot),false);
+            GetWorld()->LineTraceMultiByChannel(Hits,FVector(Spot.X,Spot.Y,Frame.GetLocation().Z+600),FVector(Spot.X,Spot.Y,Frame.GetLocation().Z-1500),ECC_WorldStatic,Query);
+            double Low = TNumericLimits<double>::Max();
+            for (const FHitResult& H : Hits) if (H.ImpactNormal.Z > .6 && !Cast<ATreeSpot>(H.GetActor())) Low = FMath::Min(Low,H.ImpactPoint.Z);
+            if (Low < TNumericLimits<double>::Max())
+            {
+                FActorSpawnParameters Params;
+                Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
+                GetWorld()->SpawnActor<AGoffSportsCar>(FVector(Spot.X,Spot.Y,Low + 90),FRotator(0,181.5,0),Params);
+            }
+            else UE_LOG(LogTemp,Warning,TEXT("Sports car spot has no ground"));
+        }
+        // The off-road car waits on Alene Lane beside the 62 mailbox, facing along the road.
+        {
+            const FVector Box(5245,6022,0);
+            const double Toward = FMath::DegreesToRadians(174.4);
+            const FVector2D Road(FMath::Cos(Toward),FMath::Sin(Toward));
+            const FVector At(Box.X + Road.X*620 - Road.Y*500, Box.Y + Road.Y*620 + Road.X*500, 12000);
+            FHitResult Ground;
+            if (GetWorld()->LineTraceSingleByChannel(Ground,At,At-FVector(0,0,20000),ECC_WorldStatic))
+            {
+                FActorSpawnParameters Params;
+                Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
+                GetWorld()->SpawnActor<AGoffCar>(Ground.ImpactPoint + FVector(0,0,120),
+                    FRotator(0,FMath::RadiansToDegrees(FMath::Atan2(Road.X,-Road.Y)),0),Params);
+            }
+        }
+        // One of each tool lies about the ground floor. Local coordinates run along
+        // the facade (X, wing on +X) and back from the front wall (Y).
+        const FTransform HomeFrame(FRotator(0,-102.5,0),FVector(6781,6109,3362));
+        struct FSpot { const TCHAR* Item; double X,Y; };
+        for (const FSpot& Spot : {FSpot{TEXT("bat"),-330,240},FSpot{TEXT("hammer"),330,420},FSpot{TEXT("flashlight"),-300,560}})
+        {
+            const FVector Top = HomeFrame.TransformPosition(FVector(Spot.X,Spot.Y,200));
+            FHitResult Floor;
+            FVector Place = HomeFrame.TransformPosition(FVector(Spot.X,Spot.Y,4));
+            if (GetWorld()->LineTraceSingleByChannel(Floor,Top,Top-FVector(0,0,320),ECC_Visibility))
+                Place = Floor.ImpactPoint;
+            if (auto* Item = GetWorld()->SpawnActor<APickup>(Place,FRotator(0,FMath::FRand()*360,0)))
+                Item->Init(Spot.Item);
+        }
+        // House number, roadside position in town-local centimeters and yaw
+        // toward the pavement. Generated from the town parcel layer by gis/mailboxes.py.
+        struct FPost { const TCHAR* Number; double X,Y,Yaw; };
+        const FPost Posts[] = {
+#include "Mailboxes.inc"
+        };
+        for (const FPost& Post : Posts)
+        {
+            FHitResult Ground;
+            const FVector Top(Post.X,Post.Y,12000);
+            double Z = 3300;
+            if (GetWorld()->LineTraceSingleByChannel(Ground,Top,Top-FVector(0,0,20000),ECC_WorldStatic))
+                Z = Ground.ImpactPoint.Z;
+            if (auto* Box = GetWorld()->SpawnActor<AMailbox>(FVector(Post.X,Post.Y,Z),FRotator(0,Post.Yaw,0)))
+                Box->SetNumber(Post.Number);
+        }
+    }
+}
+
+namespace
+{
+    constexpr const TCHAR* CubePath = TEXT("/Engine/BasicShapes/Cube.Cube");
+    constexpr const TCHAR* CylinderPath = TEXT("/Engine/BasicShapes/Cylinder.Cylinder");
+    constexpr const TCHAR* PaintPath = TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial");
+
+    // Skins are a mesh plus a material instance. Adding a skin means adding a row.
+    struct FSkin { const TCHAR* Mesh; const TCHAR* Paint; };
+    const FSkin Skins[] = {
+        {TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple"),
+         TEXT("/Game/Characters/Mannequins/Materials/Manny/MI_Manny_01_New.MI_Manny_01_New")},
+        {TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple"),
+         TEXT("/Game/Characters/Mannequins/Materials/Manny/MI_Manny_02_New.MI_Manny_02_New")},
+        {TEXT("/Game/Characters/Mannequins/Meshes/SKM_Quinn_Simple.SKM_Quinn_Simple"),
+         TEXT("/Game/Characters/Mannequins/Materials/Quinn/MI_Quinn_01.MI_Quinn_01")},
+        {TEXT("/Game/Characters/Mannequins/Meshes/SKM_Quinn_Simple.SKM_Quinn_Simple"),
+         TEXT("/Game/Characters/Mannequins/Materials/Quinn/MI_Quinn_02.MI_Quinn_02")},
+    };
+
+    // Sounds are synthesized so the game needs no audio files yet. Replace with
+    // recorded cues per material when sound design starts.
+    enum class ESound { Thud, Whoosh, Crash, Glass };
+    void PlaySynth(UWorld* World,ESound Kind,const FVector& Where,float Size = 1.f)
+    {
+        if (!World || World->GetNetMode() == NM_DedicatedServer) return;
+        constexpr int32 Rate = 22050;
+        const float Length = Kind == ESound::Glass ? .9f : Kind == ESound::Crash ? 1.1f : Kind == ESound::Whoosh ? .32f : .34f;
+        const int32 Count = int32(Rate*Length);
+        TArray<int16> Samples;
+        Samples.SetNumUninitialized(Count);
+        FRandomStream Dice(FMath::Rand());
+        float Lowpass = 0;
+        TArray<float> Clicks;
+        for (int32 I=0;I<(Kind == ESound::Glass ? 40 : 9);++I) Clicks.Add(.02f + Dice.FRand()*(Kind == ESound::Glass ? .7f : .8f));
+        for (int32 I=0;I<Count;++I)
+        {
+            const float T = float(I)/Rate, Noise = Dice.FRand()*2-1;
+            float Value = 0;
+            switch (Kind)
+            {
+                case ESound::Thud:
+                {
+                    // Low body thump plus a short dull slap. Bigger things sound lower.
+                    const float Pitch = FMath::Lerp(130.f,55.f,FMath::Clamp(Size,0.f,1.f));
+                    Lowpass += (Noise-Lowpass)*.25f;
+                    Value = FMath::Sin(2*PI*Pitch*T*(1-.5f*T))*FMath::Exp(-14*T)*.8f + Lowpass*FMath::Exp(-55*T)*.7f;
+                    break;
+                }
+                case ESound::Whoosh:
+                {
+                    Lowpass += (Noise-Lowpass)*(.06f+.5f*T);
+                    const float Envelope = FMath::Square(FMath::Sin(PI*T/Length));
+                    Value = Lowpass*Envelope*.9f;
+                    break;
+                }
+                case ESound::Glass:
+                {
+                    // Bright burst followed by falling shards.
+                    Lowpass += (Noise-Lowpass)*.85f;
+                    Value = (Noise-Lowpass)*FMath::Exp(-6*T)*.8f;
+                    for (float Click : Clicks)
+                        if (T > Click) Value += Noise*FMath::Exp(-220*(T-Click))*.25f;
+                    break;
+                }
+                case ESound::Crash:
+                {
+                    Lowpass += (Noise-Lowpass)*.5f;
+                    Value = Lowpass*FMath::Exp(-7*T)*.7f + FMath::Sin(2*PI*70*T)*FMath::Exp(-9*T)*.5f;
+                    for (float Click : Clicks)
+                        if (T > Click) Value += Noise*FMath::Exp(-90*(T-Click))*.4f;
+                    break;
+                }
+            }
+            Samples[I] = int16(FMath::Clamp(Value,-1.f,1.f)*30000);
+        }
+        auto* Wave = NewObject<USoundWaveProcedural>();
+        Wave->SetSampleRate(Rate);
+        Wave->NumChannels = 1;
+        Wave->Duration = Length;
+        Wave->bLooping = false;
+        Wave->QueueAudio(reinterpret_cast<const uint8*>(Samples.GetData()),Count*sizeof(int16));
+        static TStrongObjectPtr<USoundAttenuation> Falloff;
+        if (!Falloff)
+        {
+            Falloff.Reset(NewObject<USoundAttenuation>(GetTransientPackage()));
+            Falloff->Attenuation.bAttenuate = true;
+            Falloff->Attenuation.bSpatialize = true;
+            Falloff->Attenuation.AttenuationShape = EAttenuationShape::Sphere;
+            Falloff->Attenuation.AttenuationShapeExtents = FVector(250,0,0);
+            Falloff->Attenuation.FalloffDistance = 3500;
+        }
+        UGameplayStatics::PlaySoundAtLocation(World,Wave,Where,1.f,.9f+.2f*FMath::FRand(),0,Falloff.Get());
+    }
+
+    // Health pool for each thing that can be struck. Server only.
+    TMap<TTuple<TWeakObjectPtr<UObject>,int32>,float> Wear;
+
+    void ScatterDebris(UWorld* World,const FBox& Box,UMaterialInterface* Paint,const FVector& Point,const FVector& Direction,float Power = 1.f)
+    {
+        if (!World || !Box.IsValid) return;
+        auto* Cube = LoadObject<UStaticMesh>(nullptr,CubePath);
+        const FVector Size = Box.GetSize();
+        const int32 Count = FMath::Clamp(int32(Size.X*Size.Y*Size.Z/4.0e5)+4,4,14);
+        for (int32 I=0;I<Count;++I)
+        {
+            FActorSpawnParameters Params;
+            Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+            auto* Chunk = World->SpawnActor<AStaticMeshActor>(FMath::RandPointInBox(Box),FRotator(FMath::FRand()*360,FMath::FRand()*360,FMath::FRand()*360),Params);
+            if (!Chunk) continue;
+            auto* Part = Chunk->GetStaticMeshComponent();
+            Part->SetMobility(EComponentMobility::Movable);
+            Part->SetStaticMesh(Cube);
+            if (Paint) Part->SetMaterial(0,Paint);
+            const FVector Scale = FVector(FMath::Clamp(Size.X/3,8.,60.),FMath::Clamp(Size.Y/3,8.,60.),FMath::Clamp(Size.Z/3,8.,60.))*FMath::FRandRange(.4f,1.f)/100;
+            Part->SetWorldScale3D(Scale);
+            Part->SetCollisionProfileName(TEXT("PhysicsActor"));
+            Part->SetCollisionResponseToChannel(ECC_Pawn,ECR_Ignore);
+            Part->SetSimulatePhysics(true);
+            Part->AddImpulse((Direction*FMath::FRandRange(250.f,650.f)*Power+FMath::VRand()*220*Power+FVector(0,0,160*Power))*Part->GetMass()*.5);
+            Chunk->Tags.Add(TEXT("Debris"));
+            Chunk->SetLifeSpan(9 + FMath::FRand()*4);
+        }
+    }
+}
+
+// A vehicle smashing into something small. Used by the mailbox.
+void GoffSmashEffect(UWorld* World,const FBox& Box,UMaterialInterface* Paint,const FVector& Point,const FVector& Direction,float Power)
+{
+    PlaySynth(World,ESound::Crash,Point);
+    ScatterDebris(World,Box,Paint,Point,Direction,Power);
+}
+
+AWalker::AWalker()
+{
+    PrimaryActorTick.bCanEverTick = true;
+    GetCapsuleComponent()->InitCapsuleSize(32,84);
+    BaseEyeHeight = 70;
+    // The camera rides a boom that is zero length in first person.
+    Boom = CreateDefaultSubobject<USpringArmComponent>(TEXT("Boom"));
+    Boom->SetupAttachment(GetCapsuleComponent());
+    Boom->SetRelativeLocation(FVector(0,0,BaseEyeHeight));
+    Boom->TargetArmLength = 0;
+    Boom->bUsePawnControlRotation = true;
+    Boom->bDoCollisionTest = true;
+    Boom->ProbeSize = 12;
+    Eyes = CreateDefaultSubobject<UCameraComponent>(TEXT("Eyes"));
+    Eyes->SetupAttachment(Boom,USpringArmComponent::SocketName);
+
+    Inventory = CreateDefaultSubobject<UInventoryComponent>(TEXT("Inventory"));
+
+    // Flashlight beam follows the view direction.
+    Beam = CreateDefaultSubobject<USpotLightComponent>(TEXT("Beam"));
+    Beam->SetupAttachment(Boom); // At the head, so third person lights from the character, not the camera.
+    Beam->SetRelativeLocation(FVector(22,14,-8));
+    Beam->SetIntensityUnits(ELightUnits::Candelas);
+    Beam->SetIntensity(5000);
+    Beam->SetInnerConeAngle(6);
+    Beam->SetOuterConeAngle(20);
+    Beam->SetAttenuationRadius(4000);
+    Beam->SetVisibility(false);
+
+    // Held items exist twice: a viewmodel for the owner's first-person view that
+    // swings procedurally, and a copy in the character's right hand for everyone else.
+    ViewRoot = CreateDefaultSubobject<USceneComponent>(TEXT("ViewRoot"));
+    ViewRoot->SetupAttachment(Eyes);
+    ViewRoot->SetRelativeLocation(FVector(58,26,-32));
+    HandRoot = CreateDefaultSubobject<USceneComponent>(TEXT("HandRoot"));
+    HandRoot->SetupAttachment(GetMesh(),TEXT("hand_r"));
+
+    // Skinned character. Locomotion comes from the Animation Blueprint copied
+    // from the engine's Third Person template.
+    GetMesh()->SetRelativeLocation(FVector(0,0,-84));
+    GetMesh()->SetRelativeScale3D(FVector(.86));
+    GetMesh()->SetRelativeRotation(FRotator(0,-90,0));
+    GetMesh()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    static ConstructorHelpers::FClassFinder<UAnimInstance> Locomotion(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/ABP_Unarmed"));
+    if (Locomotion.Succeeded()) GetMesh()->SetAnimInstanceClass(Locomotion.Class);
+    static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> Attack(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Attack/MM_Attack_01.MM_Attack_01"));
+    if (Attack.Succeeded()) SwingAnim = Attack.Object;
+    static ConstructorHelpers::FObjectFinder<UAnimSequenceBase> Chop(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Attack/MM_Attack_02.MM_Attack_02"));
+    if (Chop.Succeeded()) ToolAnim = Chop.Object;
+
+    auto* Movement = GetCharacterMovement();
+    Movement->MaxWalkSpeed = 170;
+    Movement->MaxStepHeight = 32;
+    Movement->JumpZVelocity = 360;
+    Movement->AirControl = .2f;
+    Movement->NavAgentProps.bCanCrouch = true;
+    Movement->SetCrouchedHalfHeight(52);
+    Movement->MaxWalkSpeedCrouched = 90;
+}
+
+void AWalker::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+    Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+    DOREPLIFETIME(AWalker,Skin);
+    DOREPLIFETIME(AWalker,bTorch);
+    DOREPLIFETIME(AWalker,bDowned);
+    DOREPLIFETIME(AWalker,bSeated);
+}
+
+void AWalker::BeginPlay()
+{
+    Super::BeginPlay();
+    if (IsLocallyControlled()) { GoffSettings::Load(); ApplyRunSetting(); }
+    // First thing a player sees in a built game is the main menu (not in the editor).
+    if (IsLocallyControlled() && GetNetMode() != NM_DedicatedServer && !GetWorld()->IsPlayInEditor())
+        if (auto* GI = Cast<UGoffGameInstance>(GetGameInstance()); GI && !GI->bStarted)
+            GI->ShowMenu(false);
+    Inventory->Changed.AddUObject(this,&AWalker::ApplyHeld);
+    ApplySkin();
+    RefreshHeld();
+    ApplyView();
+}
+
+void AWalker::ApplySkin()
+{
+    const FSkin& Choice = Skins[Skin % UE_ARRAY_COUNT(Skins)];
+    if (auto* Body = LoadObject<USkeletalMesh>(nullptr,Choice.Mesh))
+        GetMesh()->SetSkeletalMesh(Body);
+    if (auto* Paint = LoadObject<UMaterialInterface>(nullptr,Choice.Paint))
+        for (int32 I=0;I<GetMesh()->GetNumMaterials();++I) GetMesh()->SetMaterial(I,Paint);
+    ApplyView();
+}
+
+void AWalker::CycleSkin() { ServerSetSkin(static_cast<uint8>((Skin+1) % UE_ARRAY_COUNT(Skins))); }
+
+void AWalker::ServerSetSkin_Implementation(uint8 Value)
+{
+    if (Value >= UE_ARRAY_COUNT(Skins)) return;
+    Skin = Value;
+    ApplySkin();
+}
+
+void AWalker::ApplyHeld()
+{
+    RefreshHeld();
+    ApplyView();
+}
+
+void AWalker::RefreshHeld()
+{
+    for (auto& Part : HeldParts) if (Part) Part->DestroyComponent();
+    for (auto& Part : ViewParts) if (Part) Part->DestroyComponent();
+    HeldParts.Reset(); ViewParts.Reset(); Lenses.Reset();
+    const FName Id = Inventory->GetHeldId();
+    TArray<FItemPart> Parts;
+    ItemParts(Id,Parts);
+    auto* Paint = LoadObject<UMaterialInterface>(nullptr,PaintPath);
+    for (int32 Copy=0;Copy<2;++Copy)
+        for (int32 I=0;I<Parts.Num();++I)
+        {
+            UMaterialInstanceDynamic* Material = nullptr;
+            UPrimitiveComponent* C = MakeItemPart(this,Parts[I],Paint,Material);
+            C->SetupAttachment(Copy ? ViewRoot.Get() : HandRoot.Get());
+            C->SetCastShadow(false);
+            C->RegisterComponent();
+            (Copy ? ViewParts : HeldParts).Add(C);
+            if (I == Parts.Num()-1 && Id == TEXT("flashlight")) Lenses.Add(Material);
+        }
+    for (UMaterialInstanceDynamic* Lens : Lenses)
+        if (Lens) Lens->SetVectorParameterValue(TEXT("Color"),bTorch ? FLinearColor(1,.95,.6) : FLinearColor(.12,.12,.1));
+    Beam->SetVisibility(bTorch && Id == TEXT("flashlight"));
+}
+
+void AWalker::ApplyView()
+{
+    // First person shows the real body (so punches have real arms) minus the head.
+    // Other players are always seen whole. Only your own first-person body loses its head.
+    const bool bShowAll = bThirdPerson || !IsLocallyControlled();
+    for (const TCHAR* Bone : {TEXT("head"),TEXT("thigh_l"),TEXT("thigh_r")})
+    {
+        if (bShowAll) GetMesh()->UnHideBoneByName(Bone);
+        else GetMesh()->HideBoneByName(Bone,PBO_None);
+    }
+    for (auto& Part : HeldParts) if (Part) Part->SetOwnerNoSee(!bThirdPerson);
+    for (auto& Part : ViewParts) if (Part) { Part->SetOnlyOwnerSee(true); Part->SetVisibility(!bThirdPerson); }
+}
+
+void AWalker::SetupPlayerInputComponent(UInputComponent* Input)
+{
+    Super::SetupPlayerInputComponent(Input);
+    auto* Player = CastChecked<APlayerController>(Controller)->GetLocalPlayer();
+    auto* Subsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(Player);
+    auto* Bindings = CastChecked<UEnhancedInputComponent>(Input);
+    if (!Subsystem) return;
+    if (Controls) Subsystem->RemoveMappingContext(Controls);
+    Bindings->ClearBindingsForObject(this);   // so the menu can rebuild after a key change
+    Controls = NewObject<UInputMappingContext>(this);
+    auto Action = [&](FKey Key)
+    {
+        auto* A = NewObject<UInputAction>(Controls);
+        A->ValueType = EInputActionValueType::Axis1D;
+        Controls->MapKey(A,Key);
+        return A;
+    };
+    int32 Direction = 0;
+    using GoffSettings::EBind;
+    for (FKey Key : {GoffSettings::Key(EBind::Forward),GoffSettings::Key(EBind::Back),GoffSettings::Key(EBind::Left),GoffSettings::Key(EBind::Right),EKeys::MouseX,EKeys::MouseY})
+        Bindings->BindAction(Action(Key),ETriggerEvent::Triggered,this,&AWalker::Axis,Direction++);
+    auto* Sprint = Action(GoffSettings::Key(EBind::Run));
+    Bindings->BindAction(Sprint,ETriggerEvent::Started,this,&AWalker::Run,true);
+    Bindings->BindAction(Sprint,ETriggerEvent::Completed,this,&AWalker::Run,false);
+    // Hold Ctrl or C to crouch.
+    for (FKey Key : {GoffSettings::Key(EBind::Crouch),EKeys::C})
+    {
+        auto* Duck = Action(Key);
+        Bindings->BindAction(Duck,ETriggerEvent::Started,this,&AWalker::Stoop,true);
+        Bindings->BindAction(Duck,ETriggerEvent::Completed,this,&AWalker::Stoop,false);
+    }
+    auto* Leap = Action(GoffSettings::Key(EBind::Jump));
+    Bindings->BindAction(Leap,ETriggerEvent::Started,this,&AWalker::Jump);
+    Bindings->BindAction(Leap,ETriggerEvent::Completed,this,&AWalker::StopJumping);
+    // Left click uses the held item, right click interacts (doors, switches).
+    Bindings->BindAction(Action(GoffSettings::Key(EBind::Primary)),ETriggerEvent::Started,this,&AWalker::ServerPrimary);
+    Bindings->BindAction(Action(GoffSettings::Key(EBind::Use)),ETriggerEvent::Started,this,&AWalker::ServerUse);
+    Bindings->BindAction(Action(GoffSettings::Key(EBind::View)),ETriggerEvent::Started,this,&AWalker::TogglePerspective);
+    // Y flips the vertical mouse look, in case the sign is wrong for your mouse or settings.
+    Bindings->BindAction(Action(EKeys::Escape),ETriggerEvent::Started,this,&AWalker::OpenMenu);
+    Bindings->BindAction(Action(GoffSettings::Key(EBind::InvertLook)),ETriggerEvent::Started,this,&AWalker::FlipLook);
+    Bindings->BindAction(Action(GoffSettings::Key(EBind::Flip)),ETriggerEvent::Started,this,&AWalker::CarCommand,0);
+    Bindings->BindAction(Action(GoffSettings::Key(EBind::Home)),ETriggerEvent::Started,this,&AWalker::CarCommand,1);
+    Bindings->BindAction(Action(GoffSettings::Key(EBind::Lights)),ETriggerEvent::Started,this,&AWalker::CarCommand,2);
+    Bindings->BindAction(Action(GoffSettings::Key(EBind::Skin)),ETriggerEvent::Started,this,&AWalker::CycleSkin);
+    int32 Slot = 0;
+    for (FKey Key : {EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five,EKeys::Six})
+        Bindings->BindAction(Action(Key),ETriggerEvent::Started,this,&AWalker::Choose,Slot++);
+    Bindings->BindAction(Action(EKeys::MouseScrollUp),ETriggerEvent::Started,this,&AWalker::Cycle,-1);
+    Bindings->BindAction(Action(EKeys::MouseScrollDown),ETriggerEvent::Started,this,&AWalker::Cycle,1);
+    Subsystem->AddMappingContext(Controls,0);
+}
+
+void AWalker::UnPossessed()
+{
+    if (auto* PC = Cast<APlayerController>(Controller))
+        if (auto* Sub = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PC->GetLocalPlayer()))
+            if (Controls) Sub->RemoveMappingContext(Controls);
+    Super::UnPossessed();
+}
+
+
+void AWalker::Axis(const FInputActionValue& Value,int32 Direction)
+{
+    float Amount = Value.Get<float>();
+    if (bDowned && Direction < 4) return;
+    switch (Direction)
+    {
+        case 0: case 1: AddMovementInput(GetActorForwardVector(),Direction==0 ? Amount : -Amount); break;
+        case 2: case 3: AddMovementInput(GetActorRightVector(),Direction==2 ? -Amount : Amount); break;
+        case 4: AddControllerYawInput(Amount); break;
+        // Mouse away from you looks up (verified in PIE). The upcoming "Invert mouse Y"
+        // setting should flip this sign.
+        case 5: AddControllerPitchInput(GoffSettings::bInvertLook ? Amount : -Amount); break;
+    }
+}
+
+void AWalker::OpenMenu()
+{
+    if (auto* GI = Cast<UGoffGameInstance>(GetGameInstance())) GI->ShowMenu(true);
+}
+
+void AWalker::FlipLook()
+{
+    GoffSettings::bInvertLook = !GoffSettings::bInvertLook;
+    GoffSettings::Save();
+    if (GEngine) GEngine->AddOnScreenDebugMessage(-1,2.f,FColor::Yellow,GoffSettings::bInvertLook ? TEXT("Mouse look: inverted") : TEXT("Mouse look: normal"));
+}
+
+void AWalker::TogglePerspective()
+{
+    bThirdPerson = !bThirdPerson;
+    Boom->TargetArmLength = bThirdPerson ? 260 : 0;
+    Boom->SocketOffset = bThirdPerson ? FVector(0,40,25) : FVector(26,0,0);
+    ApplyView();
+}
+
+void AWalker::Stoop(bool Down)
+{
+    if (Down) Crouch(); else UnCrouch();
+}
+
+// Shift is held: running normally, walking when "run by default" is on.
+void AWalker::Run(bool ShiftHeld)
+{
+    const bool bRun = GoffSettings::bAlwaysRun ? !ShiftHeld : ShiftHeld;
+    GetCharacterMovement()->MaxWalkSpeed = bRun ? 480 : 170;
+    if (!HasAuthority()) ServerRun(bRun);
+}
+void AWalker::ApplyRunSetting() { Run(false); }
+void AWalker::ServerRun_Implementation(bool Running) { GetCharacterMovement()->MaxWalkSpeed = Running ? 480 : 170; }
+
+void AWalker::ApplySeated()
+{
+    GetCapsuleComponent()->SetCollisionEnabled(bSeated ? ECollisionEnabled::NoCollision : ECollisionEnabled::QueryAndPhysics);
+    // Seated, the walker is carried by the car. Its own movement must not run at all: on the
+    // joined machine it keeps sending moves the server disagrees with, and the corrections
+    // snap the player around inside the car (the stutter).
+    GetCharacterMovement()->SetComponentTickEnabled(!bSeated);
+    if (bSeated) GetCharacterMovement()->DisableMovement();
+    else { GetCharacterMovement()->StopMovementImmediately(); SetActorRotation(FRotator(0,GetActorRotation().Yaw,0)); }
+}
+
+void AWalker::ClientResumeWalking_Implementation(FRotator Facing)
+{
+    GetCharacterMovement()->StopMovementImmediately();
+    GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+    if (auto* PC = Cast<APlayerController>(Controller)) PC->SetControlRotation(Facing);
+    ApplyView();
+}
+
+void AWalker::PossessedBy(AController* NewController) { Super::PossessedBy(NewController); ApplyView(); }
+void AWalker::PawnClientRestart() { Super::PawnClientRestart(); ApplyView(); }
+
+void AWalker::ServerUse_Implementation()
+{
+    // One click is one use: a held or repeated press must not get in and straight back out.
+    const double Now = GetWorld()->GetTimeSeconds();
+    if (Now < NextUse) return;
+    NextUse = Now + .5;
+    // A passenger's right click gets them out.
+    if (Ride.IsValid()) { Ride->Exit(this); return; }
+    // Items on the ground take priority.
+    APickup* Best = FocusedPickup();
+    if (Best)
+    {
+        Inventory->Add(Best->GetItemId());
+        Best->Destroy();
+        return;
+    }
+    // A car close by takes the next click.
+    for (TActorIterator<AGoffCar> Car(GetWorld());Car;++Car)
+        if (FVector::Dist(Car->GetActorLocation(),GetActorLocation()) < 420) { Car->Enter(this); return; }
+    for (TActorIterator<APilotHome> Home(GetWorld());Home;++Home) Home->Use(this);
+}
+
+// ---------------------------------------------------------------- inventory
+
+void AWalker::Choose(int32 Slot) { ServerSelect(Slot); }
+
+void AWalker::Cycle(int32 Step)
+{
+    const int32 Count = Inventory->GetItems().Num();
+    if (!Count) return;
+    // Put-away counts as one extra stop at the end of the ring.
+    const int32 Ring = Count + 1;
+    ServerSelect(((Inventory->GetSelected() + 1 + Step) % Ring + Ring) % Ring - 1);
+}
+
+void AWalker::ServerSelect_Implementation(int32 Slot) { Inventory->Select(Slot); }
+
+void AWalker::ServerPrimary_Implementation()
+{
+    const FItemDef* Item = Inventory->Held();
+    const double Now = GetWorld()->GetTimeSeconds();
+    if (!Item || Now < NextSwing) return;
+    NextSwing = Now + Item->Cooldown;
+    if (Item->bLight)
+    {
+        bTorch = !bTorch;
+        ApplyHeld();
+        return;
+    }
+    MulticastSwing(Item->Cooldown,Inventory->GetItems().Num() > 0 && !Inventory->GetHeldId().IsNone());
+    GetWorldTimerManager().SetTimer(StrikeTimer,this,&AWalker::ResolveStrike,Item->Cooldown*.55f);
+}
+
+void AWalker::MulticastSwing_Implementation(float Length,bool bTool)
+{
+    PlaySynth(GetWorld(),ESound::Whoosh,GetActorLocation() + GetActorForwardVector()*60);
+    SwingStart = GetWorld()->GetTimeSeconds();
+    SwingLength = Length;
+    UAnimSequenceBase* Move = bTool && ToolAnim ? ToolAnim.Get() : SwingAnim.Get();
+    if (auto* Anim = GetMesh()->GetAnimInstance(); Anim && Move)
+    {
+        // The attack animations lunge forward. Keep the capsule where it is.
+        Anim->SetRootMotionMode(ERootMotionMode::IgnoreRootMotion);
+        if (auto* Montage = Cast<UAnimMontage>(Move)) Anim->Montage_Play(Montage);
+        else Anim->PlaySlotAnimationAsDynamicMontage(Move,TEXT("DefaultSlot"),.1f,.2f,1.6f);
+    }
+}
+
+// A player who disconnects must not keep their seat.
+void AWalker::EndPlay(const EEndPlayReason::Type Reason)
+{
+    if (HasAuthority() && Ride.IsValid()) Ride->Release(this);
+    Super::EndPlay(Reason);
+}
+
+// While driving in multiplayer the pedals and wheel are read here and sent to the server.
+void AWalker::SendDrive()
+{
+    auto* Car = Cast<AGoffCar>(GetAttachParentActor());
+    auto* PC = Cast<APlayerController>(Controller);
+    if (!Car || !PC || !IsLocallyControlled()) return;
+    // Like the solo chase camera: after a moment without mouse movement, swing back to face forward.
+    if (bCarCam)
+    {
+        float Dx = 0, Dy = 0;
+        PC->GetInputMouseDelta(Dx,Dy);
+        const double Time = GetWorld()->GetTimeSeconds();
+        if (FMath::Abs(Dx) + FMath::Abs(Dy) > .01f) LastLookAt = Time;
+        if (Time - LastLookAt > 1.2 && Car->SpeedKmh() > 2)
+            PC->SetControlRotation(FMath::RInterpTo(PC->GetControlRotation(),FRotator(-3,0,0),GetWorld()->GetDeltaSeconds(),2.5f));   // car-relative
+    }
+    if (!Car->IsDriver(this)) return;   // passengers only look around
+    using GoffSettings::EBind;
+    auto Down = [&](EBind A,FKey Alt) { return PC->IsInputKeyDown(GoffSettings::Key(A)) || PC->IsInputKeyDown(Alt); };
+    const float Gas = Down(EBind::Forward,EKeys::Up) ? 1.f : 0.f;
+    const float Brake = Down(EBind::Back,EKeys::Down) ? 1.f : 0.f;
+    const float Steer = (Down(EBind::Right,EKeys::Right) ? 1.f : 0.f) - (Down(EBind::Left,EKeys::Left) ? 1.f : 0.f);
+    const bool bHand = PC->IsInputKeyDown(GoffSettings::Key(EBind::Jump));
+    const double Now = GetWorld()->GetTimeSeconds();
+    if (Gas != SentGas || Brake != SentBrake || Steer != SentSteer || bHand != bSentHand || Now - SentAt > .5)
+    {
+        SentGas = Gas; SentBrake = Brake; SentSteer = Steer; bSentHand = bHand; SentAt = Now;
+        ServerDriveState(Gas,Brake,Steer,bHand);
+    }
+}
+
+void AWalker::ServerCarCommand_Implementation(int32 Which)
+{
+    if (auto* Car = Cast<AGoffCar>(GetAttachParentActor()); Car && (Car->IsDriver(this) || Car->IsPassenger(this))) Car->NetCommand(Which);
+}
+
+void AWalker::ServerDriveState_Implementation(float Gas,float Brake,float Steer,bool Hand)
+{
+    if (auto* Car = Cast<AGoffCar>(GetAttachParentActor()); Car && Car->IsDriver(this)) Car->NetDrive(Gas,Brake,Steer,Hand);
+}
+
+void AWalker::Tick(float Delta)
+{
+    Super::Tick(Delta);
+    // Seated in a car, the view is measured in the car's own frame, so it rolls with the car
+    // (and a flipped car shows the cabin upside down) instead of hanging in the world.
+    {
+        auto* Car = Cast<AGoffCar>(GetAttachParentActor());
+        auto* PC = Cast<APlayerController>(Controller);
+        const bool bSeatedHere = Car && bSeated && PC && IsLocallyControlled();
+        // On its side or roof the cabin view is useless, so watch from outside until it is upright.
+        const double Up = Car ? Car->GetActorUpVector().Z : 1.;
+        const bool bWasTumbling = bTumbling;
+        bTumbling = bSeatedHere && (bTumbling ? Up < .5 : Up < .25);
+        const bool bWant = bSeatedHere && !bTumbling;
+        if (bTumbling != bWasTumbling)
+        {
+            Boom->TargetArmLength = bTumbling ? 520 : (bThirdPerson ? 260 : 0);
+            Boom->SocketOffset = bTumbling ? FVector(0,0,0) : (bThirdPerson ? FVector(0,40,25) : FVector(26,0,0));
+            Boom->bDoCollisionTest = !bTumbling;
+            Boom->SetUsingAbsoluteLocation(bTumbling);
+            if (bTumbling && PC) PC->SetControlRotation(FRotator(-20,Car->GetActorRotation().Yaw,0));
+            if (!bTumbling) Boom->SetRelativeLocation(FVector(0,0,BaseEyeHeight));
+        }
+        // Rolled: orbit the car's middle, well above the ground, not the seat lying on the grass.
+        if (bTumbling)
+        {
+            Boom->TargetArmLength = 650; Boom->SocketOffset = FVector::ZeroVector; Boom->bDoCollisionTest = false;
+            Boom->SetWorldLocation(Car->GetActorLocation() + FVector(0,0,150));
+        }
+        if (bWant != bCarCam)
+        {
+            bCarCam = bWant;
+            Boom->bUsePawnControlRotation = !bWant;
+            Boom->SetUsingAbsoluteRotation(bWant);
+            bUseControllerRotationYaw = !bWant;   // the body must not also turn with the mouse inside the car
+            // Read the car's pose only after the car has updated this frame (no one-frame lag).
+            if (bWant) AddTickPrerequisiteActor(Car);
+            else if (LastCar.IsValid()) RemoveTickPrerequisiteActor(LastCar.Get());
+            LastCar = bWant ? Car : nullptr;
+            if (PC) PC->SetControlRotation(bWant ? FRotator(-3,0,0) : FRotator(-12,Car ? Car->GetActorRotation().Yaw : GetActorRotation().Yaw,0));
+        }
+        if (bCarCam) Boom->SetWorldRotation(Car->GetActorQuat() * FQuat(PC->GetControlRotation()));
+    }
+    // A walker is always upright. After stepping out of a rolled car it can keep the car's tilt.
+    if (!bSeated && !GetAttachParentActor())
+    {
+        const FRotator Now = GetActorRotation();
+        if (FMath::Abs(Now.Pitch) > .5 || FMath::Abs(Now.Roll) > .5) SetActorRotation(FRotator(0,Now.Yaw,0));
+    }
+    SendDrive();
+    // Swing arc of the first-person item. Pitch is about the viewer's right axis:
+    // negative leans the head forward, positive winds it back over the shoulder.
+    double Pitch = -30;
+    const double T = (GetWorld()->GetTimeSeconds() - SwingStart) / FMath::Max(SwingLength,.1);
+    if (T >= 0 && T < 1)
+    {
+        constexpr double Key[][2] = {{0,-30},{.22,75},{.55,-105},{1,-30}};
+        for (int32 I=1;I<4;++I)
+            if (T <= Key[I][0])
+            {
+                const double Alpha = FMath::SmoothStep(0.,1.,(T-Key[I-1][0])/(Key[I][0]-Key[I-1][0]));
+                Pitch = FMath::Lerp(Key[I-1][1],Key[I][1],Alpha);
+                break;
+            }
+    }
+    ViewRoot->SetRelativeRotation(FRotator(Pitch,0,0));
+    // Sway with walking, drop when airborne, so the held item is not nailed to the screen.
+    {
+        const double Speed = GetVelocity().Size2D()/480.;
+        BobPhase += Delta*(5. + 9.*Speed);
+        const double Air = GetCharacterMovement()->IsFalling() ? FMath::Clamp(GetVelocity().Z/-400.,-1.,1.)*4 - 2.5 : 0;
+        ViewRoot->SetRelativeLocation(FVector(58,26 + 2.2*Speed*FMath::Sin(BobPhase),
+                                              -32 - 2.8*Speed*FMath::Abs(FMath::Cos(BobPhase)) + Air));
+    }
+    // Third person: the same overhead arc applied at the hand, about the wrist.
+    HandRoot->SetRelativeRotation(FRotator(Pitch+22,0,0));
+    // The capsule shrinks from 90 to 55 half height, so the eye drops to match.
+    FVector Eye = Boom->GetRelativeLocation();
+    Eye.Z = FMath::FInterpTo(Eye.Z,bIsCrouched ? 47.f : BaseEyeHeight,Delta,12.f);
+    if (!bTumbling) Boom->SetRelativeLocation(Eye);
+
+    if (IsLocallyControlled())
+    {
+        APickup* Now = FocusedPickup();
+        if (Now != Focus.Get())
+        {
+            if (Focus.IsValid()) Focus->SetFocused(false);
+            if (Now) Now->SetFocused(true);
+            Focus = Now;
+        }
+    }
+}
+
+APickup* AWalker::FocusedPickup() const
+{
+    const FVector Eye = GetPawnViewLocation();
+    const FVector Aim = GetBaseAimRotation().Vector();
+    APickup* Best = nullptr;
+    double Closest = 280;
+    for (TActorIterator<APickup> It(GetWorld());It;++It)
+    {
+        const FVector To = It->GetActorLocation() + FVector(0,0,6) - Eye;
+        if (To.Size() < Closest && FVector::DotProduct(To.GetSafeNormal(),Aim) > .93)
+        { Closest = To.Size(); Best = *It; }
+    }
+    return Best;
+}
+
+// -------------------------------------------------------------- destruction
+
+void AWalker::Knock(const FVector& Direction,float Damage)
+{
+    if (bDowned || Ride.IsValid()) return;
+    bDowned = true;
+    ApplyDowned();
+    FVector Push = Direction.GetSafeNormal2D()*(450.f + 45.f*Damage) + FVector(0,0,240);
+    LaunchCharacter(Push,true,true);
+    GetWorldTimerManager().SetTimer(GetUpTimer,FTimerDelegate::CreateWeakLambda(this,[this]{ bDowned = false; ApplyDowned(); }),2.2f,false);
+}
+
+void AWalker::ApplyDowned()
+{
+    // Lie back on the ground. Mouse and movement are ignored until the player gets up.
+    const FQuat Upright = FQuat(FRotator(0,-90,0));
+    GetMesh()->SetRelativeRotation(bDowned ? FQuat(FRotator(-88,0,0))*Upright : Upright);
+    GetMesh()->SetRelativeLocation(bDowned ? FVector(0,0,-40) : FVector(0,0,-84));
+    if (bDowned) PlaySynth(GetWorld(),ESound::Thud,GetActorLocation(),1.f);
+}
+
+void AWalker::ResolveStrike()
+{
+    const FItemDef* Item = Inventory->Held();
+    if (!Item || Item->bLight) return;
+    const FVector Start = GetPawnViewLocation();
+    const FVector Direction = GetBaseAimRotation().Vector();
+    FCollisionQueryParams Query(SCENE_QUERY_STAT(WalkerStrike),true,this); // Complex, so trees and meshes without simple collision still register.
+    FHitResult Hit;
+    if (GetWorld()->SweepSingleByChannel(Hit,Start,Start+Direction*Item->Reach,FQuat::Identity,ECC_Visibility,FCollisionShape::MakeSphere(22),Query))
+        Strike(Hit,Item->Damage,Direction);
+}
+
+void AWalker::Strike(const FHitResult& Hit,float Damage,const FVector& Direction)
+{
+    UPrimitiveComponent* Part = Hit.GetComponent();
+    AActor* Target = Hit.GetActor();
+    if (auto* Other = Cast<AWalker>(Target); Other && Other != this && HasAuthority())
+    {
+        Other->Knock(Direction,Damage);   // players are knocked down, never killed
+        return;
+    }
+    if (!Part || !Target || Cast<APawn>(Target) || Cast<AMapBoundary>(Target) ||
+        Target->ActorHasTag(TEXT("Debris")) || Target->GetClass()->GetName().Contains(TEXT("Landscape")) ||
+        !Part->IsA<UStaticMeshComponent>())
+        return;
+
+    // Small props go in one piece. Everything else breaks one component at a
+    // time, and instanced meshes (trees, fences) one instance at a time.
+    auto* Batch = Cast<UInstancedStaticMeshComponent>(Part);
+    const int32 Instance = Batch && Hit.Item >= 0 ? Hit.Item : INDEX_NONE;
+    const bool bWhole = !Batch && !Target->IsA<APilotHome>() &&
+                        Target->GetComponentsBoundingBox().GetExtent().GetMax() < 150;
+    double Size = Part->Bounds.SphereRadius;
+    if (bWhole) Size = Target->GetComponentsBoundingBox().GetExtent().Size();
+    else if (Batch && Batch->GetStaticMesh())
+    {
+        FTransform Place;
+        Batch->GetInstanceTransform(Instance,Place,true);
+        Size = Batch->GetStaticMesh()->GetBounds().SphereRadius * Place.GetScale3D().GetMax();
+    }
+    UObject* Key = bWhole ? static_cast<UObject*>(Target) : static_cast<UObject*>(Part);
+    // Window glass gives way to anything, a punch included.
+    const UMaterialInterface* Surface = Part->GetMaterial(0);
+    const bool bGlass = Surface && Surface->GetName().Contains(TEXT("Glass"));
+    const float Total = bGlass ? 6.f : 40.f + .25f*Size;
+    float& Left = Wear.FindOrAdd(TTuple<TWeakObjectPtr<UObject>,int32>(Key,Instance),Total);
+    Left -= Damage;
+    if (Left > 0)
+    {
+        MulticastDent(Target,Part->GetFName(),Instance,bWhole,Damage/Total,Hit.ImpactPoint,Direction);
+        return;
+    }
+    Wear.Remove(TTuple<TWeakObjectPtr<UObject>,int32>(Key,Instance));
+    MulticastBreak(Target,Part->GetFName(),Instance,bWhole,Hit.ImpactPoint,Direction);
+}
+
+void AWalker::MulticastDent_Implementation(AActor* Target,FName Component,int32 Instance,bool bWholeActor,
+                                           float Amount,FVector_NetQuantize Point,FVector_NetQuantizeNormal Direction)
+{
+    if (!Target) return;
+    PlaySynth(GetWorld(),ESound::Thud,Point,FMath::Clamp(Target->GetComponentsBoundingBox().GetExtent().GetMax()/600,0.,1.));
+    // Instanced meshes cannot be dented individually. They only sound and then fall.
+    if (Instance >= 0) return;
+    // Lean away from the blow, a little more with every hit. Props tip over on
+    // their base. Pieces of a building shift in place and shrink slightly.
+    const FVector Flat = FVector(Direction.X,Direction.Y,0).GetSafeNormal();
+    const FVector Axis = FVector::CrossProduct(FVector::UpVector,Flat).GetSafeNormal();
+    if (Axis.IsNearlyZero()) return;
+    if (bWholeActor)
+    {
+        if (auto* Root = Target->GetRootComponent()) Root->SetMobility(EComponentMobility::Movable);
+        Target->AddActorWorldRotation(FQuat(Axis,FMath::DegreesToRadians(FMath::Min(Amount,.5f)*45)));
+        return;
+    }
+    TArray<UStaticMeshComponent*> Parts;
+    Target->GetComponents<UStaticMeshComponent>(Parts);
+    for (auto* Part : Parts)
+        if (Part->GetFName() == Component)
+        {
+            Part->SetMobility(EComponentMobility::Movable);
+            Part->AddWorldRotation(FQuat(Axis,FMath::DegreesToRadians(FMath::Min(Amount,.5f)*8)));
+            Part->SetWorldScale3D(Part->GetComponentScale()*(1.f-FMath::Min(Amount,.5f)*.12f));
+            break;
+        }
+}
+
+void AWalker::MulticastBreak_Implementation(AActor* Target,FName Component,int32 Instance,bool bWholeActor,
+                                            FVector_NetQuantize Point,FVector_NetQuantizeNormal Direction)
+{
+    if (!Target) return;
+    {
+        const UMaterialInterface* Surface = nullptr;
+        TArray<UStaticMeshComponent*> Candidates;
+        Target->GetComponents<UStaticMeshComponent>(Candidates);
+        for (auto* Candidate : Candidates) if (Candidate->GetFName() == Component) Surface = Candidate->GetMaterial(0);
+        PlaySynth(GetWorld(),Surface && Surface->GetName().Contains(TEXT("Glass")) ? ESound::Glass : ESound::Crash,Point);
+    }
+    UStaticMeshComponent* Part = nullptr;
+    TArray<UStaticMeshComponent*> Parts;
+    Target->GetComponents<UStaticMeshComponent>(Parts);
+    for (auto* Candidate : Parts)
+        if (Candidate->GetFName() == Component) { Part = Candidate; break; }
+    if (!Part) return;
+
+    FBox Area = bWholeActor ? Target->GetComponentsBoundingBox() : Part->Bounds.GetBox();
+    if (auto* Batch = Cast<UInstancedStaticMeshComponent>(Part); Batch && Instance >= 0 && Batch->GetStaticMesh())
+    {
+        FTransform Place;
+        if (Batch->GetInstanceTransform(Instance,Place,true))
+            Area = Batch->GetStaticMesh()->GetBounds().GetBox().TransformBy(Place);
+        ScatterDebris(GetWorld(),Area,Part->GetMaterial(0),Point,Direction);
+        Batch->RemoveInstance(Instance);
+        return;
+    }
+    ScatterDebris(GetWorld(),Area,Part->GetMaterial(0),Point,Direction);
+    if (bWholeActor)
+    {
+        if (Target->HasAuthority() && Target->GetIsReplicated()) Target->Destroy();
+        else { Target->SetActorHiddenInGame(true); Target->SetActorEnableCollision(false); }
+    }
+    else
+    {
+        Part->SetVisibility(false);
+        Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        // Cladding and trim are batched, non-colliding instances. Remove those that
+        // sat on the broken piece so no ghost wall is left behind.
+        if (Target->IsA<APilotHome>())
+        {
+            const FTransform Frame = Part->GetComponentTransform();
+            const FVector Reach = Part->GetComponentScale()*50 + FVector(14,14,2);
+            TArray<UInstancedStaticMeshComponent*> Batches;
+            Target->GetComponents<UInstancedStaticMeshComponent>(Batches);
+            for (auto* Batch : Batches)
+                for (int32 I = Batch->GetInstanceCount()-1; I >= 0; --I)
+                {
+                    FTransform Place;
+                    if (!Batch->GetInstanceTransform(I,Place,true)) continue;
+                    const FVector Local = Frame.InverseTransformPositionNoScale(Place.GetLocation());
+                    if (FMath::Abs(Local.X) <= Reach.X && FMath::Abs(Local.Y) <= Reach.Y && FMath::Abs(Local.Z) <= Reach.Z)
+                        Batch->RemoveInstance(I);
+                }
+        }
+    }
+}
+
+// Stand where something should go, press ~ and type GoffPos: prints the spot in world and
+// 62 Alene Lane house-frame coordinates, and the way you face, so it can be placed exactly.
+static FAutoConsoleCommandWithWorld GoffPosCommand(TEXT("GoffPos"),TEXT("Print where you stand and face, for placing things"),
+    FConsoleCommandWithWorldDelegate::CreateLambda([](UWorld* World)
+{
+    auto* PC = World ? World->GetFirstPlayerController() : nullptr;
+    APawn* Pawn = PC ? PC->GetPawn() : nullptr;
+    if (!Pawn) return;
+    const FTransform Frame(FRotator(0,-102.5,0),FVector(6781,6109,3362));
+    const FVector L = Frame.InverseTransformPosition(Pawn->GetActorLocation());
+    const FVector P = Pawn->GetActorLocation();
+    const double Yaw = PC->GetControlRotation().Yaw;
+    const FString Text = FString::Printf(TEXT("World X=%.0f Y=%.0f Z=%.0f | house frame X=%.0f Y=%.0f | facing yaw %.1f"),P.X,P.Y,P.Z,L.X,L.Y,Yaw);
+    UE_LOG(LogTemp,Display,TEXT("%s"),*Text);
+    if (GEngine) GEngine->AddOnScreenDebugMessage(-1,30.f,FColor::Yellow,Text);
+}));

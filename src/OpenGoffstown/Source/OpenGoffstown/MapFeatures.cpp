@@ -1,0 +1,590 @@
+#include "MapFeatures.h"
+#include "EngineUtils.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Components/BoxComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Components/TextRenderComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Net/UnrealNetwork.h"
+#include "ProceduralMeshComponent.h"
+
+namespace
+{
+    UStaticMesh* BasicCube()
+    {
+        static ConstructorHelpers::FObjectFinder<UStaticMesh> Shape(TEXT("/Engine/BasicShapes/Cube.Cube"));
+        return Shape.Object;
+    }
+}
+
+AMailbox::AMailbox()
+{
+    RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Base"));
+    bReplicates = true;
+    bAlwaysRelevant = true;
+    static ConstructorHelpers::FObjectFinder<UMaterialInterface> Paint(TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+    UStaticMesh* Cube = BasicCube();
+    // Local +X faces the road. Dimensions in cm.
+    auto Part = [&](const TCHAR* Name,FVector Place,FVector Size,const TCHAR* Hex)
+    {
+        auto* C = CreateDefaultSubobject<UStaticMeshComponent>(Name);
+        C->SetupAttachment(RootComponent);
+        C->SetStaticMesh(Cube);
+        C->SetRelativeLocation(Place);
+        C->SetRelativeScale3D(Size/100);
+        auto* M = UMaterialInstanceDynamic::Create(Paint.Object,this);
+        M->SetVectorParameterValue(TEXT("Color"),FLinearColor::FromSRGBColor(FColor::FromHex(Hex)));
+        C->SetMaterial(0,M);
+        C->SetCollisionProfileName(TEXT("BlockAllDynamic"));
+    };
+    Part(TEXT("Post"),FVector(0,0,55),FVector(10,10,110),TEXT("644333"));
+    Part(TEXT("Arm"),FVector(0,0,108),FVector(40,8,8),TEXT("644333"));
+    Part(TEXT("Box"),FVector(0,0,125),FVector(48,19,24),TEXT("23333B"));
+    Part(TEXT("Flag"),FVector(-12,12,132),FVector(4,3,20),TEXT("B65534"));
+    for (int Side : {-1,1})
+    {
+        auto* Face = CreateDefaultSubobject<UTextRenderComponent>(*FString::Printf(TEXT("Number%d"),Side<0 ? 0 : 1));
+        Face->SetupAttachment(RootComponent);
+        Face->SetRelativeLocation(FVector(0,Side*10.2,125));
+        Face->SetRelativeRotation(FRotator(0,Side<0 ? -90 : 90,0));
+        Face->SetHorizontalAlignment(EHTA_Center);
+        Face->SetVerticalAlignment(EVRTA_TextCenter);
+        Face->SetWorldSize(14);
+        Face->SetTextRenderColor(FColor::White);
+        Faces.Add(Face);
+    }
+}
+
+void AMailbox::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+    Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+    DOREPLIFETIME(AMailbox,Number);
+}
+
+void AMailbox::SetNumber(const FString& Value)
+{
+    Number = Value;
+    ApplyNumber();
+}
+
+void AMailbox::ApplyNumber()
+{
+    for (auto& Face : Faces) Face->SetText(FText::FromString(Number));
+}
+
+void GoffSmashEffect(UWorld* World,const FBox& Box,UMaterialInterface* Paint,const FVector& Point,const FVector& Direction,float Power); // Exploration.cpp
+
+void AMailbox::Smash(const FVector& Direction, float Power)
+{
+    if (bSmashed) return;
+    bSmashed = true;
+    MulticastSmash(Direction.GetSafeNormal(),Power);
+    SetLifeSpan(2.f); // Long enough for the multicast to reach every client.
+}
+
+void AMailbox::MulticastSmash_Implementation(FVector_NetQuantizeNormal Direction, float Power)
+{
+    bSmashed = true;
+    TArray<UStaticMeshComponent*> Parts;
+    GetComponents<UStaticMeshComponent>(Parts);
+    for (auto* Part : Parts)
+        GoffSmashEffect(GetWorld(),Part->Bounds.GetBox(),Part->GetMaterial(0),Part->Bounds.Origin,Direction,Power);
+    SetActorHiddenInGame(true);
+    SetActorEnableCollision(false);
+}
+
+namespace
+{
+    // Three height bands, six color/phase combos along the wall: 18 layers.
+    constexpr int32 Bands = 3, Combos = 6;
+}
+
+AMapBoundary::AMapBoundary()
+{
+    PrimaryActorTick.bCanEverTick = true;
+    RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Origin"));
+    bReplicates = true;
+    bAlwaysRelevant = true;
+    Cube = BasicCube();
+    for (int32 I=0;I<Bands*Combos;++I)
+    {
+        auto* Layer = CreateDefaultSubobject<UInstancedStaticMeshComponent>(*FString::Printf(TEXT("Aurora%d"),I));
+        Layer->SetupAttachment(RootComponent);
+        Layer->SetStaticMesh(Cube);
+        Layer->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Layer->SetCastShadow(false);
+        Curtains.Add(Layer);
+    }
+    Unlocked = {FIntPoint(0,0)};
+}
+
+void AMapBoundary::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+    Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+    DOREPLIFETIME(AMapBoundary,Unlocked);
+}
+
+void AMapBoundary::BeginPlay()
+{
+    Super::BeginPlay();
+    // A translucent unlit material whose Color (alpha included) we animate each frame.
+    // The aurora material animates itself. Build it once with: -run=AuroraMaterial
+    if (auto* Aurora = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/OpenGoffstown/Environment/M_Aurora.M_Aurora")))
+    {
+        UE_LOG(LogTemp,Display,TEXT("Map boundary: aurora material loaded"));
+        for (auto& Layer : Curtains) Layer->SetMaterial(0,Aurora);
+        Rebuild();
+        return;
+    }
+    UMaterialInterface* Sheet = LoadObject<UMaterialInterface>(nullptr,TEXT("/Engine/EngineDebugMaterials/M_SimpleUnlitTranslucent.M_SimpleUnlitTranslucent"));
+    for (int32 I=0;I<Curtains.Num();++I)
+    {
+        auto* Material = UMaterialInstanceDynamic::Create(Sheet,this);
+        Curtains[I]->SetMaterial(0,Material);
+        Shimmer.Add(Material);
+    }
+    Rebuild();
+}
+
+void AMapBoundary::Tick(float Delta)
+{
+    Super::Tick(Delta);
+    if (GetNetMode() == NM_DedicatedServer || Shimmer.IsEmpty()) return;
+    // Northern lights: slow green and violet curtains that brighten and fade as a
+    // wave rolls along the wall.
+    const double T = GetWorld()->GetTimeSeconds();
+    const FLinearColor Hues[Combos] = {{.1f,1.f,.35f},{.1f,1.f,.5f},{.05f,.9f,.8f},{.15f,1.f,.4f},{.6f,.25f,1.f},{.1f,.8f,.9f}};
+    const float Strength[Bands] = {.35f,.9f,.45f};
+    for (int32 Band=0;Band<Bands;++Band)
+        for (int32 Combo=0;Combo<Combos;++Combo)
+        {
+            const double Wave = .5 + .5*FMath::Sin(T*.8 + Combo*1.05 + Band*.6);
+            const double Flicker = .85 + .15*FMath::Sin(T*3.1 + Combo*2.3);
+            FLinearColor Color = Hues[Combo]*1.6f;
+            Color.A = Strength[Band]*(.12 + .5*Wave)*Flicker;
+            Shimmer[Band*Combos + Combo]->SetVectorParameterValue(TEXT("Color"),Color);
+        }
+}
+
+void AMapBoundary::Unlock(FIntPoint Tile)
+{
+    if (!HasAuthority() || Unlocked.Contains(Tile)) return;
+    Unlocked.Add(Tile);
+    Rebuild();
+    ForceNetUpdate();
+}
+
+void AMapBoundary::Rebuild()
+{
+    for (auto& Layer : Curtains) Layer->ClearInstances();
+    for (auto& Wall : Walls) Wall->DestroyComponent();
+    Walls.Reset();
+    // The curtain is 8 km of sky in three bands. The wall is thick and tall so a fast car
+    // cannot step through it in a single physics frame.
+    constexpr double Inset = 100, Floor = -2000, Top = 12000, Thick = 400, Strip = 400;
+    const double BandHeight = (Top-Floor)/Bands;
+    for (const FIntPoint& Tile : Unlocked)
+    {
+        const FVector2D Center(Tile.X*TileSize,Tile.Y*TileSize);
+        const double Half = TileSize/2-Inset;
+        for (const FIntPoint Out : {FIntPoint(1,0),FIntPoint(-1,0),FIntPoint(0,1),FIntPoint(0,-1)})
+        {
+            if (Unlocked.Contains(Tile+Out)) continue;
+            const bool Vertical = Out.X!=0;   // wall runs along Y when it faces east or west
+            const FVector Run = Vertical ? FVector(0,1,0) : FVector(1,0,0);
+            // Inner face stays at Half; the wall extends outward from there.
+            const FVector Mid(Center.X+Out.X*(Half+Thick),Center.Y+Out.Y*(Half+Thick),(Top+Floor)/2);
+            auto* Wall = NewObject<UBoxComponent>(this);
+            Wall->SetupAttachment(RootComponent);
+            Wall->SetBoxExtent(Vertical ? FVector(Thick,TileSize/2+Thick,(Top-Floor)/2) : FVector(TileSize/2+Thick,Thick,(Top-Floor)/2));
+            Wall->SetWorldLocation(Mid);
+            Wall->SetCollisionProfileName(TEXT("BlockAllDynamic"));
+            Wall->RegisterComponent();
+            Walls.Add(Wall);
+            const FVector Along = Vertical ? FVector(Strip/100,.05,BandHeight/100) : FVector(.05,Strip/100,BandHeight/100);
+            const FVector Wide = Vertical ? FVector(.05,Strip/100,BandHeight/100) : FVector(Strip/100,.05,BandHeight/100);
+            (void)Along;
+            int32 Index = 0;
+            for (double T=-TileSize/2+Strip/2; T<TileSize/2; T+=Strip, ++Index)
+                for (int32 Band=0;Band<Bands;++Band)
+                {
+                    const FVector Where = FVector(Center.X+Out.X*Half,Center.Y+Out.Y*Half,Floor + BandHeight*(Band+.5)) + Run*T;
+                    Curtains[Band*Combos + Index%Combos]->AddInstance(FTransform(FRotator::ZeroRotator,Where,Wide),true);
+                }
+        }
+    }
+}
+
+AForest::AForest()
+{
+    RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
+    bReplicates = true;
+    bAlwaysRelevant = true;
+}
+
+void AForest::BeginPlay()
+{
+    Super::BeginPlay();
+    // Pine, aspen as a birch stand-in, and oak. Skipped quietly if the pack is absent.
+    const TCHAR* Paths[] = {
+        TEXT("/Game/DZ_Assets/DZ_Trees/Meshes/Pine/SM_Pine_1.SM_Pine_1"),
+        TEXT("/Game/DZ_Assets/DZ_Trees/Meshes/Aspen/SM_Columnar_Aspen_1.SM_Columnar_Aspen_1"),
+        TEXT("/Game/DZ_Assets/DZ_Trees/Meshes/Cork_Oak/SM_Cork_Oak_1.SM_Cork_Oak_1")};
+    const TCHAR* Names[] = {TEXT("Pine"),TEXT("Aspen"),TEXT("Oak")};
+    UStaticMesh* Meshes[3];
+    for (int32 I=0;I<3;++I)
+    {
+        Meshes[I] = LoadObject<UStaticMesh>(nullptr,Paths[I]);
+        if (!Meshes[I]) { UE_LOG(LogTemp,Warning,TEXT("Tree pack missing, keeping the generated trees.")); return; }
+        auto* Stand = NewObject<UInstancedStaticMeshComponent>(this,Names[I]);
+        Stand->SetupAttachment(RootComponent);
+        Stand->SetStaticMesh(Meshes[I]);
+        Stand->SetCollisionProfileName(TEXT("BlockAll"));
+        Stand->RegisterComponent();
+        Stands.Add(Stand);
+    }
+    struct FTree { double X,Y; int32 Species; double Height,Yaw; };
+    const FTree Trees[] = {
+#include "Trees.inc"
+    };
+    for (const FTree& Tree : Trees)
+    {
+        if (GoffInPowerCorridor(Tree.X,Tree.Y)) continue;
+        FHitResult Ground;
+        const FVector Top(Tree.X,Tree.Y,12000);
+        if (!GetWorld()->LineTraceSingleByChannel(Ground,Top,Top-FVector(0,0,20000),ECC_WorldStatic)) continue;
+        // Size each mesh so the tree reaches the mapped height, whatever the pack's native scale.
+        const double Native = FMath::Max(1.,Meshes[Tree.Species]->GetBounds().BoxExtent.Z*2);
+        const double Scale = Tree.Height/Native;
+        Stands[Tree.Species]->AddInstance(FTransform(FRotator(0,Tree.Yaw,0),Ground.ImpactPoint - FVector(0,0,15),FVector(Scale)));
+    }
+    // The generated placeholder trees are now redundant. Their actors carry a tag
+    // after the next map generation. Until then match editor labels in PIE.
+    for (TActorIterator<AActor> It(GetWorld());It;++It)
+    {
+        bool bPlaceholder = It->ActorHasTag(TEXT("PlaceholderTrees"));
+#if WITH_EDITOR
+        const FString Label = It->GetActorLabel();
+        bPlaceholder |= Label.StartsWith(TEXT("Town trees ")) || Label.StartsWith(TEXT("Woodland "));
+#endif
+        if (bPlaceholder) { It->SetActorHiddenInGame(true); It->SetActorEnableCollision(false); }
+    }
+}
+
+void AForest::Plant(int32 Species,double X,double Y,double NearZ,double Height,double Yaw)
+{
+    if (!Stands.IsValidIndex(Species) || !Stands[Species]->GetStaticMesh()) return;
+    // The lowest upward-facing surface within reach of NearZ: not a roof or another tree's crown.
+    TArray<FHitResult> Hits;
+    GetWorld()->LineTraceMultiByChannel(Hits,FVector(X,Y,NearZ+800),FVector(X,Y,NearZ-2500),ECC_WorldStatic);
+    double Low = TNumericLimits<double>::Max();
+    for (const FHitResult& H : Hits) if (H.ImpactNormal.Z > .6) Low = FMath::Min(Low,H.ImpactPoint.Z);
+    if (Low == TNumericLimits<double>::Max()) return;
+    const double Native = FMath::Max(1.,Stands[Species]->GetStaticMesh()->GetBounds().BoxExtent.Z*2);
+    Stands[Species]->AddInstance(FTransform(FRotator(0,Yaw,0),FVector(X,Y,Low - 15),FVector(Height/Native)));
+}
+
+// ---------------------------------------------------------------------------------------
+APowerLines::APowerLines()
+{
+    RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
+    bReplicates = true;
+    bAlwaysRelevant = true;
+}
+
+void APowerLines::BeginPlay()
+{
+    Super::BeginPlay();
+    struct FPole { int32 Kind; double X,Y; };
+    const FPole Poles[] = {
+#include "Poles.inc"
+    };
+    struct FWire { int32 A,B; };
+    const FWire Wires_[] = {
+#include "PoleWires.inc"
+    };
+    // Mesh and height in cm per kind: electric, utility, street light.
+    const TCHAR* Paths[] = {
+        TEXT("/Game/Utility/wood_pole_01.wood_pole_01"),
+        TEXT("/Game/Utility/wood_pole_02.wood_pole_02"),
+        TEXT("/Game/Utility/wood_pole_03.wood_pole_03")};
+    const double Heights[] = {1150,1000,800};
+    UStaticMesh* Meshes[3];
+    for (int32 I=0;I<3;++I)
+    {
+        Meshes[I] = LoadObject<UStaticMesh>(nullptr,Paths[I]);
+        if (!Meshes[I]) { UE_LOG(LogTemp,Warning,TEXT("Pole meshes missing, skipping power lines.")); return; }
+        auto* Type = NewObject<UInstancedStaticMeshComponent>(this,*FString::Printf(TEXT("Pole%d"),I));
+        Type->SetupAttachment(RootComponent);
+        Type->SetStaticMesh(Meshes[I]);
+        Type->SetCollisionProfileName(TEXT("BlockAll"));
+        Type->RegisterComponent();
+        Types.Add(Type);
+    }
+
+    const int32 Count = UE_ARRAY_COUNT(Poles);
+    TArray<FVector> Base; Base.Init(FVector::ZeroVector,Count);
+    TArray<bool> Placed; Placed.Init(false,Count);
+    TArray<FVector2D> Along; Along.Init(FVector2D::ZeroVector,Count);
+    for (const FWire& W : Wires_)
+    {
+        FVector2D Dir(Poles[W.B].X-Poles[W.A].X,Poles[W.B].Y-Poles[W.A].Y);
+        Dir.Normalize();
+        Along[W.A] += Dir; Along[W.B] += Dir;   // a pole's line direction, both spans pointing the same way
+    }
+    for (int32 I=0;I<Count;++I)
+    {
+        FHitResult Ground;
+        const FVector Top(Poles[I].X,Poles[I].Y,12000);
+        if (!GetWorld()->LineTraceSingleByChannel(Ground,Top,Top-FVector(0,0,20000),ECC_WorldStatic)) continue;
+        Placed[I] = true;
+        Base[I] = Ground.ImpactPoint;
+        const int32 K = Poles[I].Kind;
+        const FBoxSphereBounds B = Meshes[K]->GetBounds();
+        const double Scale = Heights[K]/FMath::Max(1.,B.BoxExtent.Z*2);
+        // The crossarm lies along the mesh's local Y, so the mesh X follows the line.
+        double Yaw = Along[I].IsNearlyZero() ? 0. : FMath::RadiansToDegrees(FMath::Atan2(Along[I].Y,Along[I].X));
+        if (K == 2) Yaw += 90;
+        const FQuat Rot = FRotator(0,Yaw,0).Quaternion();
+        const FVector Pivot = FVector(B.Origin.X,B.Origin.Y,B.Origin.Z-B.BoxExtent.Z)*Scale;
+        Types[K]->AddInstance(FTransform(Rot,Ground.ImpactPoint - Rot.RotateVector(Pivot),FVector(Scale)));
+        Base[I].Z += Heights[K]*.96;   // wires leave just under the top
+    }
+
+    // Wires: three sagging conductors per span, thin four-sided tubes.
+    Wires = NewObject<UProceduralMeshComponent>(this,TEXT("Wires"));
+    Wires->SetupAttachment(RootComponent);
+    Wires->RegisterComponent();
+    TArray<FVector> V; TArray<int32> T; TArray<FVector> N; TArray<FVector2D> UV;
+    const double Radius = 1.6;
+    for (const FWire& W : Wires_)
+    {
+        if (!Placed[W.A] || !Placed[W.B] || Poles[W.A].Kind == 2) continue;
+        const FVector A = Base[W.A], B = Base[W.B];
+        const FVector Run = (B-A).GetSafeNormal2D();
+        const FVector Side(-Run.Y,Run.X,0);
+        const double Span = FVector::Dist2D(A,B);
+        const int32 Steps = FMath::Clamp(FMath::CeilToInt(Span/300.),4,24);
+        for (double Offset : {-80.,0.,80.})
+        {
+            const double Drop = Offset == 0 ? 0. : -25.;
+            int32 First = V.Num();
+            for (int32 S=0;S<=Steps;++S)
+            {
+                const double U = double(S)/Steps;
+                FVector P = FMath::Lerp(A,B,U) + Side*Offset + FVector(0,0,Drop);
+                P.Z -= Span*.018*4.*U*(1.-U);   // catenary, about 1.8% sag
+                for (int32 R=0;R<4;++R)
+                {
+                    const double Angle = R*HALF_PI;
+                    const FVector Out = Side*FMath::Cos(Angle) + FVector(0,0,FMath::Sin(Angle));
+                    V.Add(P + Out*Radius); N.Add(Out); UV.Add(FVector2D(U,R*.25));
+                }
+            }
+            for (int32 S=0;S<Steps;++S)
+                for (int32 R=0;R<4;++R)
+                {
+                    const int32 A0 = First+S*4+R, A1 = First+S*4+(R+1)%4, B0 = A0+4, B1 = A1+4;
+                    T.Append({A0,B0,A1, A1,B0,B1});
+                }
+        }
+    }
+    Wires->CreateMeshSection(0,V,T,N,UV,TArray<FColor>(),TArray<FProcMeshTangent>(),false);
+    Wires->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Wires->bCastDynamicShadow = false;
+    if (auto* Paint = LoadObject<UMaterialInterface>(nullptr,TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
+    {
+        auto* M = UMaterialInstanceDynamic::Create(Paint,this);
+        M->SetVectorParameterValue(TEXT("Color"),FLinearColor(.015f,.015f,.017f));
+        Wires->SetMaterial(0,M);
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+namespace
+{
+    constexpr double CorridorHalfWidth = 7000;   // cm; the strip is about 140 m wide
+    const FVector2D CorridorLine[] = {
+#include "Corridor.inc"
+    };
+}
+
+bool GoffInPowerCorridor(double X,double Y)
+{
+    const FVector2D P(X,Y);
+    for (int32 I=0;I+1<UE_ARRAY_COUNT(CorridorLine);++I)
+        if (FMath::PointDistToSegment(FVector(P,0),FVector(CorridorLine[I],0),FVector(CorridorLine[I+1],0)) < CorridorHalfWidth) return true;
+    return false;
+}
+
+ATransmissionLine::ATransmissionLine()
+{
+    RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
+    bReplicates = true;
+    bAlwaysRelevant = true;
+}
+
+namespace
+{
+    struct FTubes
+    {
+        TArray<FVector> V,N; TArray<int32> T; TArray<FVector2D> UV;
+        // Four-sided bar between two points.
+        void Bar(const FVector& A,const FVector& B,double R)
+        {
+            const FVector Axis = (B-A).GetSafeNormal();
+            if (Axis.IsNearlyZero()) return;
+            const FVector Ref = FMath::Abs(Axis.Z) > .9 ? FVector::XAxisVector : FVector::ZAxisVector;
+            const FVector U = (Axis^Ref).GetSafeNormal(), W = Axis^U;
+            const int32 First = V.Num();
+            for (int32 End=0;End<2;++End)
+                for (int32 K=0;K<4;++K)
+                {
+                    const double Angle = K*HALF_PI + PI/4;
+                    const FVector Out = U*FMath::Cos(Angle) + W*FMath::Sin(Angle);
+                    V.Add((End ? B : A) + Out*R); N.Add(Out); UV.Add(FVector2D(End,K*.25));
+                }
+            for (int32 K=0;K<4;++K)
+            {
+                const int32 A0 = First+K, A1 = First+(K+1)%4, B0 = A0+4, B1 = A1+4;
+                T.Append({A0,B0,A1, A1,B0,B1});
+            }
+        }
+    };
+}
+
+void ATransmissionLine::BeginPlay()
+{
+    Super::BeginPlay();
+    // Towers every 330 m along the corridor centerline.
+    TArray<FVector2D> Spots; TArray<double> Yaws;
+    {
+        const double Spacing = 33000;
+        double Next = 3000, Before = 0;   // distance along the line to the next tower
+        for (int32 I=0;I+1<UE_ARRAY_COUNT(CorridorLine);++I)
+        {
+            const FVector2D A = CorridorLine[I], B = CorridorLine[I+1];
+            const double Len = FVector2D::Distance(A,B);
+            const FVector2D Dir = (B-A)/Len;
+            for (;Next < Before+Len;Next += Spacing)
+            {
+                Spots.Add(A+Dir*(Next-Before));
+                Yaws.Add(FMath::RadiansToDegrees(FMath::Atan2(Dir.Y,Dir.X)));
+            }
+            Before += Len;
+        }
+    }
+
+    FTubes Frame, Cable;
+    struct FTower { bool bOk; FVector Origin; FQuat Rot; };
+    TArray<FTower> Towers;
+    const double Height = 3000, BeamTop = 3000, BeamLow = 2300, Arm = 1400, ColumnY = 700;
+    for (int32 I=0;I<Spots.Num();++I)
+    {
+        FHitResult Ground;
+        const FVector Top(Spots[I].X,Spots[I].Y,15000);
+        FTower Tower{false,FVector::ZeroVector,FQuat::Identity};
+        if (GetWorld()->LineTraceSingleByChannel(Ground,Top,Top-FVector(0,0,30000),ECC_WorldStatic))
+        {
+            Tower = FTower{true,Ground.ImpactPoint - FVector(0,0,60),FRotator(0,Yaws[I],0).Quaternion()};
+            // Line direction is local X; the crossarms run along local Y.
+            const FVector O = Tower.Origin; const FQuat Q = Tower.Rot;
+            auto W = [&](double X,double Y,double Z) { return O + Q.RotateVector(FVector(X,Y,Z)); };
+            for (double Side : {-1.,1.})
+            {
+                const double Y0 = Side*ColumnY;
+                auto Half = [&](double Z) { return 260. - 140.*Z/Height; };
+                const int32 Panels = 6;
+                for (int32 P=0;P<=Panels;++P)
+                {
+                    const double Z = Height*P/Panels, H = Half(Z);
+                    const FVector C[4] = {W(-H,Y0-H,Z),W(H,Y0-H,Z),W(H,Y0+H,Z),W(-H,Y0+H,Z)};
+                    for (int32 K=0;K<4;++K) Frame.Bar(C[K],C[(K+1)%4],7);
+                    if (P == Panels) break;
+                    const double Z2 = Height*(P+1)/Panels, H2 = Half(Z2);
+                    const FVector D[4] = {W(-H2,Y0-H2,Z2),W(H2,Y0-H2,Z2),W(H2,Y0+H2,Z2),W(-H2,Y0+H2,Z2)};
+                    for (int32 K=0;K<4;++K)
+                    {
+                        Frame.Bar(C[K],D[K],14);                                 // corner leg
+                        Frame.Bar(C[K],D[(K+1)%4],6);                            // face brace
+                        Frame.Bar(C[(K+1)%4],D[K],6);
+                    }
+                }
+                Frame.Bar(W(0,Y0,Height),W(0,Y0,Height+420),9);                  // shield wire mast
+            }
+            for (double Z : {BeamTop,BeamLow})
+            {
+                // Box truss across both columns, reaching past them to carry the outer phases.
+                const int32 Cells = 8;
+                for (int32 K=0;K<Cells;++K)
+                {
+                    const double Ya = -Arm + 2*Arm*K/Cells, Yb = -Arm + 2*Arm*(K+1)/Cells;
+                    for (double Sx : {-110.,110.})
+                        for (double Sz : {-110.,110.})
+                            Frame.Bar(W(Sx,Ya,Z+Sz),W(Sx,Yb,Z+Sz),8);
+                    for (double Sx : {-110.,110.}) { Frame.Bar(W(Sx,Ya,Z-110),W(Sx,Yb,Z+110),5); }
+                    Frame.Bar(W(-110,Ya,Z+110),W(110,Ya,Z+110),5);
+                }
+                for (double Y : {-1250.,0.,1250.}) Frame.Bar(W(0,Y,Z-110),W(0,Y,Z-420),13);   // insulator string
+            }
+        }
+        Towers.Add(Tower);
+
+        if (Tower.bOk)
+        {
+            for (double Side : {-1.,1.})
+            {
+                auto* Foot = NewObject<UBoxComponent>(this);
+                Foot->SetupAttachment(RootComponent);
+                Foot->SetBoxExtent(FVector(300,300,1600));
+                Foot->SetWorldTransform(FTransform(Tower.Rot,Tower.Origin + Tower.Rot.RotateVector(FVector(0,Side*ColumnY,1600))));
+                Foot->SetCollisionProfileName(TEXT("BlockAll"));
+                Foot->RegisterComponent();
+            }
+        }
+    }
+
+    // Conductors: where each wire hangs from, in tower-local coordinates.
+    struct FHang { double Y,Z,R; };
+    TArray<FHang> Hangs;
+    for (double Z : {BeamTop,BeamLow}) for (double Y : {-1250.,0.,1250.}) Hangs.Add({Y,Z-420,4.5});
+    for (double Side : {-1.,1.}) Hangs.Add({Side*ColumnY,Height+420,3.});
+    for (int32 I=0;I+1<Towers.Num();++I)
+    {
+        if (!Towers[I].bOk || !Towers[I+1].bOk) continue;
+        for (const FHang& H : Hangs)
+        {
+            const FVector A = Towers[I].Origin + Towers[I].Rot.RotateVector(FVector(0,H.Y,H.Z));
+            const FVector B = Towers[I+1].Origin + Towers[I+1].Rot.RotateVector(FVector(0,H.Y,H.Z));
+            const double Span = FVector::Dist(A,B);
+            const int32 Steps = 16;
+            FVector Prev = A;
+            for (int32 S=1;S<=Steps;++S)
+            {
+                const double U = double(S)/Steps;
+                FVector P = FMath::Lerp(A,B,U);
+                P.Z -= Span*.022*4.*U*(1.-U);
+                Cable.Bar(Prev,P,H.R); Prev = P;
+            }
+        }
+    }
+
+    Steel = NewObject<UProceduralMeshComponent>(this,TEXT("Steel"));
+    Steel->SetupAttachment(RootComponent);
+    Steel->RegisterComponent();
+    Steel->CreateMeshSection(0,Frame.V,Frame.T,Frame.N,Frame.UV,TArray<FColor>(),TArray<FProcMeshTangent>(),false);
+    Steel->CreateMeshSection(1,Cable.V,Cable.T,Cable.N,Cable.UV,TArray<FColor>(),TArray<FProcMeshTangent>(),false);
+    Steel->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    if (auto* Paint = LoadObject<UMaterialInterface>(nullptr,TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
+    {
+        auto* Gray = UMaterialInstanceDynamic::Create(Paint,this);
+        Gray->SetVectorParameterValue(TEXT("Color"),FLinearColor(.32f,.34f,.36f));
+        Steel->SetMaterial(0,Gray);
+        auto* Wire = UMaterialInstanceDynamic::Create(Paint,this);
+        Wire->SetVectorParameterValue(TEXT("Color"),FLinearColor(.05f,.05f,.055f));
+        Steel->SetMaterial(1,Wire);
+    }
+}

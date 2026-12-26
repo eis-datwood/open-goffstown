@@ -1,0 +1,135 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "WheeledVehiclePawn.h"
+#include "ChaosVehicleWheel.h"
+#include "ChaosWheeledVehicleMovementComponent.h"
+#include "GoffCar.generated.h"
+
+// The engine's wheeled movement, accepting inputs even with nobody possessing the car. In
+// multiplayer the driver stays in their own player and the server feeds the pedals.
+UCLASS() class UGoffVehicleMovement : public UChaosWheeledVehicleMovementComponent
+{
+    GENERATED_BODY()
+public:
+    UGoffVehicleMovement() { bRequiresControllerForInputs = false; }
+};
+
+UCLASS() class UGoffWheelFront : public UChaosVehicleWheel
+{
+    GENERATED_BODY()
+public:
+    UGoffWheelFront();
+};
+
+UCLASS() class UGoffWheelRear : public UChaosVehicleWheel
+{
+    GENERATED_BODY()
+public:
+    UGoffWheelRear();
+};
+
+class AWalker;
+
+// Everything that differs between cars. Paths are Content paths; bones are the wheel
+// bones the Chaos simulation drives and the bones the tire meshes ride on.
+struct FCarSpec
+{
+    const TCHAR* Body; const TCHAR* Anim; const TCHAR* Hull; const TCHAR* Glass; const TCHAR* Tire;
+    const TCHAR* PhysBones[4]; const TCHAR* VisBones[4];
+    double Scale; FVector Seat; double BoomHeight; double HeadX, HeadZ; float Mass;
+    TSubclassOf<UChaosVehicleWheel> Front, Rear;
+    double TireYaw;   // left tires; right tires are turned 180 more
+    float Speed = 1.f;   // top-speed factor: taller gearing and less drag
+};
+
+// A drivable off-road car. The player walks up and right-clicks to get in; F or right
+// click gets out. Wheels, engine and suspension are Chaos Vehicles. Input is sent by the
+// driver's machine (the movement component replicates it), enter/exit run on the server.
+UCLASS() class UGoffSportsWheelFront : public UGoffWheelFront
+{
+    GENERATED_BODY()
+public:
+    UGoffSportsWheelFront();
+};
+
+UCLASS() class UGoffSportsWheelRear : public UGoffWheelRear
+{
+    GENERATED_BODY()
+public:
+    UGoffSportsWheelRear();
+};
+
+UCLASS()
+class AGoffCar : public AWheeledVehiclePawn
+{
+    GENERATED_BODY()
+public:
+    AGoffCar(const FObjectInitializer& Init);
+    AGoffCar(const FObjectInitializer& Init, const FCarSpec& Spec);
+    void RefreshControls() { if (InputComponent) SetupPlayerInputComponent(InputComponent); }
+    virtual void SetupPlayerInputComponent(UInputComponent* Input) override;
+    virtual void PossessedBy(AController* NewController) override;
+    virtual void UnPossessed() override;
+    virtual void BeginPlay() override;
+    virtual void Tick(float Delta) override;
+    virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+    // Server: put this walker behind the wheel.
+    void Enter(AWalker* Walker);
+    float SpeedKmh() const;
+    // Server: a seated passenger steps out.
+    void Exit(AWalker* Walker);
+    // Server: a rider vanished (disconnected). Frees their seat without placing anyone.
+    void Release(AWalker* Walker);
+    // In multiplayer the driver stays in their own player and only sends steering and pedals;
+    // the server alone runs the car, so every screen shows the same car.
+    bool IsDriver(const AWalker* Walker) const { return Driver == Walker; }
+    bool IsPassenger(const AWalker* Walker) const { return Passenger == Walker; }
+    // Server: a rider pressed unstick (0), return home (1) or lights (2).
+    void NetCommand(int32 Which);
+    void NetDrive(float InGas,float InBrake,float InSteer,bool InHand) { Gas = InGas; Brake = InBrake; Steer = InSteer; bHand = InHand; }
+private:
+    UPROPERTY() TObjectPtr<class UInputMappingContext> Controls;
+    UPROPERTY() TObjectPtr<class UStaticMeshComponent> Hull;
+    UPROPERTY() TObjectPtr<class USpringArmComponent> Boom;
+    UPROPERTY() TObjectPtr<class UCameraComponent> Eyes;
+    UPROPERTY() TArray<TObjectPtr<class USpotLightComponent>> Lamps;
+    UPROPERTY(Replicated) TObjectPtr<AWalker> Driver;
+    UPROPERTY(Replicated) TObjectPtr<AWalker> Passenger;
+    UPROPERTY(ReplicatedUsing=ApplyLamps) bool bLamps = false;
+    float Gas = 0, Brake = 0, Steer = 0, SteerNow = 0;
+    bool bHand = false;
+    bool bSeatView = false;
+    double BoardedAt = -10;      // server time of the last entry, so a click cannot also leave
+    double LocalBoardedAt = -10; // the same on the riding client
+    virtual void PawnClientRestart() override;
+    FRotator SeatLook = FRotator(-3,0,0);   // where the driver is looking, relative to the car
+    FVector SeatPos = FVector(-10,-35,185);
+    double BoomRest = 150;
+    double LastLook = 0;
+    float FlippedFor = 0, RightT = -1;
+    FQuat RightFrom = FQuat::Identity;
+    FVector RightAt = FVector::ZeroVector;
+    FTransform Home;
+    void StartRight();
+    UFUNCTION(Server,Reliable) void ServerHome();
+    UFUNCTION(Server,Reliable) void ServerRight();
+    void ToggleView();
+
+    void Axis(const struct FInputActionValue& Value, int32 Direction);
+    void Drive(int32 Which, bool Down);
+    void Lights();
+    void Leave();
+    UFUNCTION() void ApplyLamps();
+    UFUNCTION(Server,Reliable) void ServerLeave();
+    UFUNCTION(Server,Reliable) void ServerLamps(bool On);
+};
+
+// Epic's sports car from the Vehicle template.
+UCLASS()
+class AGoffSportsCar : public AGoffCar
+{
+    GENERATED_BODY()
+public:
+    AGoffSportsCar(const FObjectInitializer& Init);
+};
