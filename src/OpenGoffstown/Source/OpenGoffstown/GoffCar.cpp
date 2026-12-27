@@ -63,6 +63,18 @@ namespace
                 {TEXT("VisWheel_FL"),TEXT("VisWheel_FR"),TEXT("VisWheel_BL"),TEXT("VisWheel_BR")},
                 .75,FVector(-10,-35,185),150,230,60,1700,UGoffWheelFront::StaticClass(),UGoffWheelRear::StaticClass(),0};
     }
+    FCarSpec SportBike()
+    {
+        FCarSpec Bike=Buggy();
+        Bike.Scale=.38;
+        Bike.Mass=1400;
+        Bike.Seat=FVector(22,0,145);
+        Bike.BoomHeight=124;
+        Bike.HeadX=92;
+        Bike.HeadZ=86;
+        Bike.bBike=true;
+        return Bike;
+    }
     FVector Q5Hub(int32 Index)
     {
         // Wheelbase 282 cm, track 160 cm. Rig origin is 11 cm above the road.
@@ -84,6 +96,11 @@ namespace
 UGoffQ5WheelFront::UGoffQ5WheelFront() { WheelRadius = 36; WheelWidth = 24; SuspensionMaxRaise = 8; SuspensionMaxDrop = 10; SpringRate = 140; }
 UGoffQ5WheelRear::UGoffQ5WheelRear() { WheelRadius = 36; WheelWidth = 24; SuspensionMaxRaise = 8; SuspensionMaxDrop = 10; SpringRate = 140; }
 
+AGoffSportBike::AGoffSportBike(const FObjectInitializer& Init) : Super(Init,SportBike())
+{
+    BuildBike();
+}
+
 AGoffQ5::AGoffQ5(const FObjectInitializer& Init) : Super(Init,Q5()) {}
 AGoffCar::AGoffCar(const FObjectInitializer& Init) : AGoffCar(Init,Buggy()) {}
 
@@ -99,6 +116,11 @@ AGoffCar::AGoffCar(const FObjectInitializer& Init, const FCarSpec& Spec) : Super
     Hull->SetupAttachment(GetMesh());
     Hull->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     if (Shell.Succeeded()) Hull->SetStaticMesh(Shell.Object);
+    if (Spec.bBike)
+    {
+        GetMesh()->SetVisibility(false,false);
+        Hull->SetVisibility(false);
+    }
     if (Spec.bCustomAxles)
     {
         // Keep the donor physics bodies, hiding the template suspension geometry.
@@ -125,6 +147,7 @@ AGoffCar::AGoffCar(const FObjectInitializer& Init, const FCarSpec& Spec) : Super
         else Rubber->SetupAttachment(GetMesh(),Visual[I]);
         Rubber->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         Rubber->SetRelativeRotation(FRotator(0,Spec.TireYaw + (I % 2 ? 180 : 0),0));
+        if (Spec.bBike) Rubber->SetVisibility(false);
         if (Tire.Succeeded()) Rubber->SetStaticMesh(Tire.Object);
     }
     PrimaryActorTick.bCanEverTick = true;
@@ -161,6 +184,20 @@ AGoffCar::AGoffCar(const FObjectInitializer& Init, const FCarSpec& Spec) : Super
     Move->DragCoefficient = Spec.bCustomAxles ? .32f : .4f;
     Move->TransmissionSetup.FinalRatio = 4.f;
     if (Spec.bCustomAxles) Move->EngineSetup.MaxTorque = 370.f;
+    if (Spec.bBike)
+    {
+        // Same engine redline and wheel radius as the buggy. Taller top gear.
+        Move->TransmissionSetup.FinalRatio=4.f/2.5f;
+
+        Move->ChassisWidth=55;
+        Move->ChassisHeight=95;
+        Move->EngineSetup.MaxTorque=750;
+        Move->bEnableCenterOfMassOverride=true;
+        Move->CenterOfMassOverride=FVector(4,0,6);
+        Move->InertiaTensorScale=FVector(2,3,2);
+        Move->DragCoefficient=.045f;
+        Move->EngineSetup.EngineRevUpMOI=.6f;
+    }
     // Steady handling: more drive to the front, steering that eases off with speed.
     Move->DifferentialSetup.FrontRearSplit = .4f;
     FRichCurve* Lock = Move->SteeringSetup.SteeringCurve.GetRichCurve();
@@ -168,6 +205,11 @@ AGoffCar::AGoffCar(const FObjectInitializer& Init, const FCarSpec& Spec) : Super
     const float Eased[][2] = {{0,1.f},{15,.7f},{40,.35f},{80,.2f},{120,.12f}};
     for (const auto& Key : Eased) Lock->AddKey(Key[0],Key[1]);
 
+    if (Spec.bBike)
+    {
+        Lock->AddKey(200,.045f);
+        Lock->AddKey(500,.014f);
+    }
     Boom = CreateDefaultSubobject<USpringArmComponent>(TEXT("Boom"));
     Boom->SetupAttachment(GetMesh());
     Boom->TargetArmLength = 650;
@@ -188,7 +230,7 @@ AGoffCar::AGoffCar(const FObjectInitializer& Init, const FCarSpec& Spec) : Super
     {
         USpotLightComponent* Lamp = CreateDefaultSubobject<USpotLightComponent>(*FString::Printf(TEXT("Lamp%d"),Side<0));
         Lamp->SetupAttachment(GetMesh());
-        Lamp->SetRelativeLocation(FVector(Spec.HeadX,Side,Spec.HeadZ));
+        Lamp->SetRelativeLocation(FVector(Spec.HeadX,Spec.bBike ? Side*.15 : Side,Spec.HeadZ));
         Lamp->SetIntensityUnits(ELightUnits::Candelas);
         Lamp->SetIntensity(30000);
         Lamp->SetAttenuationRadius(4500);
@@ -318,6 +360,10 @@ void AGoffCar::Drive(int32 Which,bool Down)
 void AGoffCar::Tick(float Delta)
 {
     Super::Tick(Delta);
+#if WITH_EDITOR
+    if (IsValid(Passenger) && FParse::Param(FCommandLine::Get(),TEXT("CheckRideNet")))
+        UE_LOG(LogTemp,Display,TEXT("RideFrame %.5f %.2f %.2f %.2f"),Delta,GetActorLocation().Y,GetVelocity().Y,GetMesh()->GetLinearDamping());
+#endif
     // Bone animation only accounts for suspension travel, not the axle offsets.
     if (!CustomTires.IsEmpty() && GetNetMode() != NM_DedicatedServer)
     {
@@ -331,13 +377,18 @@ void AGoffCar::Tick(float Delta)
             }
         }
     }
-    // Only the machine that is driving sets the inputs. The engine sends them to the server,
-    // and the server must not overwrite them with its own idle zeros.
+    // A simulated proxy parked before the driver joined also has heavy damping.
+    // Release it on every machine, even though only authority supplies inputs.
+    if (bParkedDamped && (GetController() || IsValid(Driver)))
+    {
+        GetMesh()->SetLinearDamping(.01f);
+        GetMesh()->SetAngularDamping(0.f);
+        bParkedDamped = false;
+    }
     if (IsLocallyControlled() || (HasAuthority() && Driver && !GetController()))
     {
         // Ease the wheel toward the key instead of snapping to full lock.
         SteerNow = FMath::FInterpConstantTo(SteerNow,Steer,Delta,Steer == 0 ? 4.f : 2.2f);
-        if (bParkedDamped && GetMesh()) { GetMesh()->SetLinearDamping(.01f); GetMesh()->SetAngularDamping(0.f); bParkedDamped = false; }
         auto* Move = GetVehicleMovement();
         Move->SetThrottleInput(Gas);
         Move->SetBrakeInput(Brake);
@@ -354,6 +405,15 @@ void AGoffCar::Tick(float Delta)
         // Hold it against a slope: heavy damping while it is nearly still (a hard push still moves it).
         if (UPrimitiveComponent* Body = GetMesh())
             if (Body->GetPhysicsLinearVelocity().Size() < 60.f) { Body->SetLinearDamping(6.f); Body->SetAngularDamping(6.f); bParkedDamped = true; }
+    }
+    // At the tall final ratio add thrust at the centre of mass to avoid
+    // wheelies. Taper near 2.5 times the buggy's measured 202 km/h.
+    if (IsA<AGoffSportBike>() && HasAuthority() && Driver && Gas>0 && Brake<=0 && !bHand && SpeedKmh()>40 && GetActorUpVector().Z>.75)
+    {
+        const double Speed=GetVelocity().Dot(GetActorForwardVector());
+        constexpr double BikeLimit=2.5*202.4/.036;
+        const double Assist=FMath::Clamp((BikeLimit-Speed)*3.,0.,410.);
+        if (Speed>0) GetMesh()->AddForce(GetActorForwardVector()*Assist,NAME_None,true);
     }
     // Like most driving games: after a moment without mouse input the view swings back
     // behind (or ahead of) the car so you can see where you are going.
@@ -412,7 +472,7 @@ void AGoffCar::Tick(float Delta)
     {
         const bool bFlipped = GetActorUpVector().Z < .35 && SpeedKmh() < 8;
         FlippedFor = bFlipped ? FlippedFor + Delta : 0;
-        if (RightT < 0 && (Controller || IsValid(Driver) || IsValid(Passenger)) && FlippedFor > 1.5) StartRight();
+        if (RightT < 0 && (Controller || IsValid(Driver) || IsValid(Passenger) || IsA<AGoffSportBike>()) && FlippedFor > 1.5) StartRight();
         if (RightT >= 0)
         {
             RightT += Delta/.8f;
@@ -490,6 +550,8 @@ void AGoffCar::ApplyCameraMode()
 
 void AGoffCar::BeginPlay()
 {
+    // Only authority feeds unpossessed cars. Proxies consume replicated Chaos inputs.
+    GetVehicleMovement()->SetRequiresControllerForInputs(!HasAuthority());
     Super::BeginPlay();
     UpdateChase(0);
     Home = GetActorTransform();   // where it was parked, for the return key
@@ -562,23 +624,26 @@ void AGoffCar::Release(AWalker* Walker)
     if (Walker == Passenger) Passenger = nullptr;
 }
 
+bool AGoffCar::HasFreeSeat() const
+{
+    return !IsValid(Driver) || (!IsA<AGoffSportBike>() && !IsValid(Passenger));
+}
+
 void AGoffCar::Enter(AWalker* Walker)
 {
-    if (!HasAuthority() || !Walker) return;
-    BoardedAt = GetWorld()->GetTimeSeconds();
+    if (!HasAuthority() || !Walker || Walker->Ride.IsValid() || !HasFreeSeat()) return;
     auto* PC = Cast<APlayerController>(Walker->GetController());
     if (!PC) return;
-    // Whichever side of the car you walked up to decides the seat. The driver's seat is on
-    // the left (US cars); anyone on the right rides along.
-    const bool bLeft = FVector::DotProduct(Walker->GetActorLocation() - GetActorLocation(),GetActorRightVector()) < 0;
+    // Prefer the approached side, but an exit can put us on the occupied side.
+    const bool bLeft = !IsValid(Driver) && (IsA<AGoffSportBike>() || IsValid(Passenger) ||
+        FVector::DotProduct(Walker->GetActorLocation() - GetActorLocation(),GetActorRightVector()) < 0);
+    BoardedAt = GetWorld()->GetTimeSeconds();
     Walker->SetActorEnableCollision(false);
     Walker->SetSeated(true);
     Walker->GetCharacterMovement()->DisableMovement();
     Walker->Ride = this;
     if (bLeft)
     {
-        if (IsValid(Driver)) { Walker->SetActorEnableCollision(true); Walker->SetSeated(false); Walker->SetActorHiddenInGame(false);
-                      Walker->GetCharacterMovement()->SetMovementMode(MOVE_Walking); Walker->Ride = nullptr; return; }
         Driver = Walker;
         Walker->AttachToComponent(GetMesh(),FAttachmentTransformRules::SnapToTargetNotIncludingScale);
         Walker->SetActorRelativeLocation(FVector(SeatPos.X,SeatPos.Y,SeatPos.Z-70));
@@ -591,8 +656,6 @@ void AGoffCar::Enter(AWalker* Walker)
     }
     else
     {
-        if (IsValid(Passenger)) { Walker->SetActorEnableCollision(true); Walker->SetSeated(false); Walker->SetActorHiddenInGame(false);
-                         Walker->GetCharacterMovement()->SetMovementMode(MOVE_Walking); Walker->Ride = nullptr; return; }
         Passenger = Walker;
         // Sit in the right seat. The walker keeps its own camera, so the passenger can look around.
         Walker->AttachToComponent(GetMesh(),FAttachmentTransformRules::SnapToTargetNotIncludingScale);
@@ -662,5 +725,5 @@ void AGoffCar::Exit(AWalker* Walker)
     }
     else Passenger = nullptr;
     if (PC) PC->SetControlRotation(Facing);
-    Walker->ClientResumeWalking(Facing);
+    Walker->ClientResumeWalking(Walker->GetActorLocation(),Facing);
 }

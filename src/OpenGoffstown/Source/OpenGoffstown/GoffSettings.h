@@ -9,6 +9,8 @@ namespace GoffSettings
     extern bool bInvertLook;   // true: moving the mouse up looks down
     extern bool bAlwaysRun;    // true: run by default, Shift walks
     extern FString OutfitId;
+    extern FVector2D MapPosition;
+    inline float MapSize(float Height) { return FMath::Clamp(Height*.22f,136.f,260.f); }
     inline float StepFollowZoom(float Distance,int32 Step,bool bVehicle)
     {
         return bVehicle ? FMath::Clamp(Distance + 75.f*Step,450.f,950.f)

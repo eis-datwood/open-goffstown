@@ -39,6 +39,7 @@
 AExplorationMode::AExplorationMode()
 {
     DefaultPawnClass = AWalker::StaticClass();
+    PlayerControllerClass = AGoffController::StaticClass();
     HUDClass = AGoffHUD::StaticClass();
 }
 
@@ -116,6 +117,14 @@ void AExplorationMode::StartPlay()
                 GetWorld()->SpawnActor<AGoffCar>(Ground.ImpactPoint + FVector(0,0,120),
                     FRotator(0,FMath::RadiansToDegrees(FMath::Atan2(Road.X,-Road.Y)),0),Params);
             }
+        }
+        // Two bikes beside the Q5, facing out along the driveway. Trace below
+        // the garage roof and sample each spot independently on the slope.
+        for (const FVector& Top : {FVector(6980,4570,3320),FVector(7250,4730,3320)})
+        {
+            FHitResult Ground;
+            if (GetWorld()->LineTraceSingleByChannel(Ground,Top,Top-FVector(0,0,600),ECC_WorldStatic))
+                GetWorld()->SpawnActor<AGoffSportBike>(Ground.ImpactPoint+FVector(0,0,70),FRotator(0,181.5,0));
         }
         // One of each tool lies about the ground floor. Local coordinates run along
         // the facade (X, wing on +X) and back from the front wall (Y).
@@ -394,6 +403,7 @@ void AWalker::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeP
     DOREPLIFETIME(AWalker,Skin);
     DOREPLIFETIME(AWalker,bTorch);
     DOREPLIFETIME(AWalker,bDowned);
+    DOREPLIFETIME(AWalker,bBikeCrash);
     DOREPLIFETIME(AWalker,bSeated);
 }
 
@@ -577,7 +587,7 @@ void AWalker::ApplyView()
 {
     // First person shows the real body (so punches have real arms) minus the head.
     // Other players are always seen whole. Only your own first-person body loses its head.
-    const bool bShowAll = bSeated || bThirdPerson || !IsLocallyControlled();
+    const bool bShowAll = bBikeCrash || bSeated || bThirdPerson || !IsLocallyControlled();
     for (const TCHAR* Bone : {TEXT("head"),TEXT("thigh_l"),TEXT("thigh_r")})
     {
         if (bShowAll) GetMesh()->UnHideBoneByName(Bone);
@@ -739,9 +749,14 @@ void AWalker::ApplySeated()
     // snap the player around inside the car (the stutter).
     GetCharacterMovement()->SetComponentTickEnabled(!bSeated);
     RefreshSeatAppearance();
-    if (bSeated) GetCharacterMovement()->DisableMovement();
+    if (bSeated)
+    {
+        SetBase(static_cast<FMovementBaseInterfaceData*>(nullptr));
+        GetCharacterMovement()->DisableMovement();
+    }
     else
     {
+        SetActorHiddenInGame(false);
         GetCharacterMovement()->StopMovementImmediately();
         SetActorRotation(FRotator(0,GetActorRotation().Yaw,0));
         if (UsesWorkshopRig(Skin)) GetMesh()->SetRelativeLocation(FVector(0,0,-84));
@@ -765,8 +780,24 @@ bool AWalker::HasSeatedPreview() const
     return UsesWorkshopRig(Skin) && WorkshopMotion(TEXT("Workshop_Seated")) != nullptr;
 }
 
-void AWalker::ClientResumeWalking_Implementation(FRotator Facing)
+void AWalker::ClientResumeWalking_Implementation(FVector ExitLocation, FRotator Facing)
 {
+    // Autonomous proxies need the actual exit transform even when attachment
+    // replication arrives later. Preserve the movement timestamp across rides.
+    if (!HasAuthority())
+    {
+        DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+        SetActorScale3D(FVector::OneVector);
+        SetActorLocationAndRotation(ExitLocation,Facing,false,nullptr,ETeleportType::TeleportPhysics);
+        auto* Prediction = GetCharacterMovement()->GetPredictionData_Client_Character();
+        Prediction->SavedMoves.Reset();
+        Prediction->PendingMove.Reset();
+        Prediction->LastAckedMove.Reset();
+        Prediction->bUpdatePosition = false;
+        bSeated = false;
+        ApplySeated();
+        HoldUse(.8f);
+    }
     GetCharacterMovement()->StopMovementImmediately();
     GetCharacterMovement()->SetMovementMode(MOVE_Walking);
     if (auto* PC = Cast<APlayerController>(Controller)) PC->SetControlRotation(Facing);
@@ -781,7 +812,7 @@ void AWalker::ServerUse_Implementation()
 {
     // One click is one use: a held or repeated press must not get in and straight back out.
     const double Now = GetWorld()->GetTimeSeconds();
-    if (Now < NextUse) return;
+    if (bDowned || Now < NextUse) return;
     NextUse = Now + .5;
     // A passenger's right click gets them out.
     if (Ride.IsValid()) { Ride->Exit(this); return; }
@@ -793,9 +824,20 @@ void AWalker::ServerUse_Implementation()
         Best->Destroy();
         return;
     }
-    // A car close by takes the next click.
-    for (TActorIterator<AGoffCar> Car(GetWorld());Car;++Car)
-        if (FVector::Dist(Car->GetActorLocation(),GetActorLocation()) < 420) { Car->Enter(this); return; }
+    // The farthest safe exit is 420 cm horizontally, plus a height difference.
+    AGoffCar* Nearest = nullptr;
+    double BestDistance = 440;
+    for (TActorIterator<AGoffCar> Car(GetWorld()); Car; ++Car)
+    {
+        const FVector Offset = Car->GetActorLocation() - GetActorLocation();
+        const double Distance = Offset.Size2D();
+        if (Car->HasFreeSeat() && FMath::Abs(Offset.Z) < 200 && Distance < BestDistance)
+        {
+            Nearest = *Car;
+            BestDistance = Distance;
+        }
+    }
+    if (Nearest) { Nearest->Enter(this); return; }
     for (TActorIterator<APilotHome> Home(GetWorld());Home;++Home) Home->Use(this);
 }
 
@@ -904,6 +946,17 @@ void AWalker::ServerDriveState_Implementation(float Gas,float Brake,float Steer,
 void AWalker::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 {
     Super::CalcCamera(DeltaTime,OutResult);
+    if (bBikeCrash && Controller)
+    {
+        const FVector Center=GetActorLocation();
+        const FRotator Look(-18,Controller->GetControlRotation().Yaw,0);
+        FHitResult Hit;
+        const FVector Behind=Center-Look.Vector()*460;
+        FCollisionQueryParams Query(SCENE_QUERY_STAT(BikeCrashCamera),false,this);
+        OutResult.Location=GetWorld()->SweepSingleByChannel(Hit,Center,Behind,FQuat::Identity,ECC_Camera,FCollisionShape::MakeSphere(10),Query) ? Hit.Location : Behind;
+        OutResult.Rotation=Look;
+        return;
+    }
     if (!bSeated || !bCarCam || bThirdPerson || !Controller) return;
     if (const auto* Car = Cast<AGoffCar>(GetAttachParentActor()))
     {
@@ -917,6 +970,16 @@ void AWalker::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 void AWalker::Tick(float Delta)
 {
     Super::Tick(Delta);
+    if (bSeated && Cast<AGoffSportBike>(GetAttachParentActor()) && !IsHidden()) SetActorHiddenInGame(true);
+    if (bBikeCrash && bDowned)
+    {
+        const double Age=GetWorld()->GetTimeSeconds()-CrashTime;
+        const double Angle=FMath::Min(Age*490.,448.);
+        const float Yaw=UsesWorkshopRig(Skin) ? WorkshopYaw(GetMesh()->GetSkeletalMeshAsset()) : -90.f;
+        const FQuat Spin=FRotator(-Angle,0,32*FMath::Sin(Angle*PI/448.)).Quaternion();
+        GetMesh()->SetRelativeRotation(Spin*FRotator(0,Yaw,0).Quaternion());
+        GetMesh()->SetRelativeLocation(Spin.RotateVector(FVector(0,0,-78))+FVector(0,0,-6-48*FMath::Clamp(Age-1.,0.,1.)));
+    }
     if (UsesWorkshopRig(Skin) && bSeated)
         if (const auto* Car = Cast<AGoffCar>(GetAttachParentActor()))
         {
@@ -1057,6 +1120,36 @@ APickup* AWalker::FocusedPickup() const
 }
 
 // -------------------------------------------------------------- destruction
+
+void AWalker::OnBikeCrash()
+{
+    CrashTime=GetWorld()->GetTimeSeconds();
+    if (bBikeCrash) SetActorHiddenInGame(false);
+    ApplyView();
+}
+
+void AWalker::ClientBikeLaunch_Implementation(FVector Velocity)
+{
+    LaunchCharacter(Velocity,true,true);
+}
+
+void AWalker::EjectBike(FVector Velocity)
+{
+    if (!HasAuthority()) return;
+    bBikeCrash=bDowned=true;
+    OnBikeCrash();
+    ApplyDowned();
+    const FVector Launch=Velocity.GetClampedToMaxSize(2400)+FVector(0,0,620);
+    LaunchCharacter(Launch,true,true);
+    if (!IsLocallyControlled()) ClientBikeLaunch(Launch);
+    ForceNetUpdate();
+    GetWorldTimerManager().SetTimer(GetUpTimer,FTimerDelegate::CreateWeakLambda(this,[this]{
+        bBikeCrash=bDowned=false;
+        ApplyDowned();
+        OnBikeCrash();
+        ForceNetUpdate();
+    }),2.5f,false);
+}
 
 void AWalker::Knock(const FVector& Direction,float Damage)
 {

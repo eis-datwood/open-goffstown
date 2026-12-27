@@ -57,6 +57,12 @@ class AForest : public AActor
     GENERATED_BODY()
 public:
     AForest();
+    void SetTreeCollision(bool Enabled);
+    virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
+private:
+    UPROPERTY(ReplicatedUsing=ApplyTreeCollision) bool bTreeCollision = true;
+    UFUNCTION() void ApplyTreeCollision();
+public:
     void RefreshDrawDistance();
     virtual void BeginPlay() override;
     // Add one tree by hand (species 0 pine, 1 aspen, 2 oak). It joins the same instanced stands as the
