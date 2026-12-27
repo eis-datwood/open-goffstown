@@ -84,6 +84,7 @@ public:
     // In multiplayer the driver stays in their own player and only sends steering and pedals;
     // the server alone runs the car, so every screen shows the same car.
     bool IsDriver(const AWalker* Walker) const { return Driver == Walker; }
+    void ApplyDriverOutfitPreference();
     bool IsPassenger(const AWalker* Walker) const { return Passenger == Walker; }
     FVector ChasePivot() const { return ChaseCenter + FVector(0,0,BoomRest); }
     double ChaseYaw() const { return FollowYaw; }
@@ -109,6 +110,7 @@ private:
     bool bHand = false;
     bool bParkedDamped = false;
     bool bSeatView = false; // requested view survives a rollover
+    float FollowDistance = 650.f;
     bool bRolloverView = false;
     void ApplyCameraMode();
     double BoardedAt = -10;      // server time of the last entry, so a click cannot also leave
@@ -129,6 +131,7 @@ private:
     UFUNCTION(Server,Reliable) void ServerHome();
     UFUNCTION(Server,Reliable) void ServerRight();
     void ToggleView();
+    void ZoomFollow(int32 Step);
     void OpenMenu();
 
     void Axis(const struct FInputActionValue& Value, int32 Direction);

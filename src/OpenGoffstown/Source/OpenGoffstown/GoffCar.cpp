@@ -265,6 +265,10 @@ void AGoffCar::SetupPlayerInputComponent(UInputComponent* Input)
     Bindings->BindAction(Action(GoffSettings::Key(EBind::Leave)),ETriggerEvent::Started,this,&AGoffCar::Leave);
     Bindings->BindAction(Action(GoffSettings::Key(EBind::Use)),ETriggerEvent::Started,this,&AGoffCar::Leave);
     Bindings->BindAction(Action(GoffSettings::Key(EBind::View)),ETriggerEvent::Started,this,&AGoffCar::ToggleView);
+    for (const FKey& Key : {EKeys::PageUp,EKeys::MouseScrollUp})
+        Bindings->BindAction(Action(Key),ETriggerEvent::Started,this,&AGoffCar::ZoomFollow,-1);
+    for (const FKey& Key : {EKeys::PageDown,EKeys::MouseScrollDown})
+        Bindings->BindAction(Action(Key),ETriggerEvent::Started,this,&AGoffCar::ZoomFollow,1);
     Bindings->BindAction(Action(GoffSettings::Key(EBind::Flip)),ETriggerEvent::Started,this,&AGoffCar::ServerRight);
     Bindings->BindAction(Action(GoffSettings::Key(EBind::Home)),ETriggerEvent::Started,this,&AGoffCar::ServerHome);
     Bindings->BindAction(Action(GoffSettings::Key(EBind::Lights)),ETriggerEvent::Started,this,&AGoffCar::Lights);
@@ -451,6 +455,13 @@ void AGoffCar::ToggleView()
     ApplyCameraMode();
 }
 
+void AGoffCar::ZoomFollow(int32 Step)
+{
+    if (bSeatView || bRolloverView) return;
+    FollowDistance = GoffSettings::StepFollowZoom(FollowDistance,Step,true);
+    Boom->TargetArmLength = FollowDistance;
+}
+
 FVector AGoffCar::SeatEye(const AWalker* Rider) const
 {
     FVector Eye = SeatPos;
@@ -462,7 +473,7 @@ void AGoffCar::ApplyCameraMode()
 {
     const bool bInside = bSeatView && !bRolloverView;
     Boom->SetUsingAbsoluteLocation(!bInside);
-    Boom->TargetArmLength = bInside ? 0 : 650;
+    Boom->TargetArmLength = bInside ? 0 : bRolloverView ? 650 : FollowDistance;
     Boom->bDoCollisionTest = !bRolloverView;
     Boom->bUsePawnControlRotation = !bInside;
     if (bInside)
@@ -562,7 +573,6 @@ void AGoffCar::Enter(AWalker* Walker)
     const bool bLeft = FVector::DotProduct(Walker->GetActorLocation() - GetActorLocation(),GetActorRightVector()) < 0;
     Walker->SetActorEnableCollision(false);
     Walker->SetSeated(true);
-    Walker->SetActorHiddenInGame(true);
     Walker->GetCharacterMovement()->DisableMovement();
     Walker->Ride = this;
     if (bLeft)
@@ -570,16 +580,13 @@ void AGoffCar::Enter(AWalker* Walker)
         if (IsValid(Driver)) { Walker->SetActorEnableCollision(true); Walker->SetSeated(false); Walker->SetActorHiddenInGame(false);
                       Walker->GetCharacterMovement()->SetMovementMode(MOVE_Walking); Walker->Ride = nullptr; return; }
         Driver = Walker;
+        Walker->AttachToComponent(GetMesh(),FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+        Walker->SetActorRelativeLocation(FVector(SeatPos.X,SeatPos.Y,SeatPos.Z-70));
         if (GetNetMode() == NM_Standalone)
         {
             PC->Possess(this);
             // Possess resets control rotation after PossessedBy returns.
             PC->SetControlRotation(FRotator(-15,GetActorRotation().Yaw,0));
-        }
-        else
-        {
-            Walker->AttachToComponent(GetMesh(),FAttachmentTransformRules::SnapToTargetNotIncludingScale);
-            Walker->SetActorRelativeLocation(FVector(SeatPos.X,SeatPos.Y,SeatPos.Z-70));
         }
     }
     else
@@ -592,6 +599,12 @@ void AGoffCar::Enter(AWalker* Walker)
         Walker->SetActorRelativeLocation(FVector(SeatPos.X,-SeatPos.Y,SeatPos.Z-70));
         PC->SetControlRotation(FRotator(0,GetActorRotation().Yaw,0));
     }
+}
+
+void AGoffCar::ApplyDriverOutfitPreference()
+{
+    if (GetNetMode() == NM_Standalone && IsLocallyControlled() && IsValid(Driver))
+        Driver->ApplyPreferredOutfit();
 }
 
 void AGoffCar::Leave() { if (FPlatformTime::Seconds() - LocalBoardedAt < .7) return; ServerLeave(); }

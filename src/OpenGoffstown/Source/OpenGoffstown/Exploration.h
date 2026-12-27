@@ -53,6 +53,15 @@ public:
     // Server: seated in a car. Replicated, because collision settings are not: every machine
     // must turn this walker's capsule off, or it fights the car it rides in.
     void SetSeated(bool bSeat) { bSeated = bSeat; ApplySeated(); }
+    bool HasSeatedPreview() const;
+    void RefreshSeatAppearance();
+    static int32 OutfitCount();
+    static const TCHAR* OutfitName(int32 Index);
+    static const TCHAR* OutfitId(int32 Index);
+    static int32 PreferredOutfit();
+    static int32 OutfitIndex(const FString& Id);
+    static bool SetupOutfitPreview(USkeletalMeshComponent* Mesh,int32 Index);
+    void ApplyPreferredOutfit();
     // Server to the owning client after leaving a car: walking mode is restored there too,
     // otherwise the client keeps the "seated" state and cannot move though the server can.
     UFUNCTION(Client,Reliable) void ClientResumeWalking(FRotator Facing);
@@ -87,11 +96,15 @@ private:
     UPROPERTY(ReplicatedUsing=ApplySkin) uint8 Skin = 0;
     UPROPERTY(ReplicatedUsing=ApplyHeld) bool bTorch = false;
     bool bThirdPerson = false;
+    float WalkFollowDistance = 260.f;
+    float RideFollowDistance = 650.f;
     double BobPhase = 0;
     double SwingStart = -100, SwingLength = .7, NextSwing = 0;
     FTimerHandle StrikeTimer;
 
     void TogglePerspective();
+    void ZoomFollow(int32 Step);
+    void ScrollWheel(int32 Step);
     void FlipLook();
     void OpenMenu();
     void Axis(const struct FInputActionValue& Value, int32 Direction);
@@ -99,7 +112,7 @@ private:
     void Stoop(bool Down);
     void Choose(int32 Slot);
     void Cycle(int32 Step);
-    void CycleSkin();
+    void OpenCharacterMenu();
     UFUNCTION() void ApplySkin();
     UFUNCTION() void ApplyHeld();
     void RefreshHeld();

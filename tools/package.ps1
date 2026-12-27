@@ -29,7 +29,13 @@ foreach ($Number in 1..5) {
     }
 }
 $Missing = @($Missing) + @($PoleAssets | Where-Object { $Listing -notmatch [regex]::Escape($_) })
-if ($Missing) { throw "Package is missing: $($Missing -join ', ')" }
+$Missing = @($Missing | Where-Object { $_ }) + @(
+    'Player_Workshop.uasset','Player_Peels.uasset','Workshop_MM_Idle.uasset','Workshop_MF_Unarmed_Walk_Fwd.uasset',
+    'Workshop_MF_Unarmed_Jog_Fwd.uasset','Workshop_MM_Fall_Loop.uasset','Workshop_MM_Attack_01.uasset','Workshop_MM_Attack_02.uasset',
+    'Workshop_CrouchIdle.uasset','Workshop_CrouchWalk.uasset','Workshop_Seated.uasset' |
+        Where-Object { $Listing -notmatch [regex]::Escape($_) }
+)
+if ($Missing.Count) { throw "Package is missing: $($Missing -join ', ')" }
 Write-Host 'Package check passed.'
 # This engine install cannot build dedicated-server targets, so the server is the same build run headless (see launcher --server).
 Write-Host 'Packaged to dist\. Next: python tools\goff_release.py'

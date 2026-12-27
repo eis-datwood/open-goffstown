@@ -8,6 +8,12 @@ namespace GoffSettings
 {
     extern bool bInvertLook;   // true: moving the mouse up looks down
     extern bool bAlwaysRun;    // true: run by default, Shift walks
+    extern FString OutfitId;
+    inline float StepFollowZoom(float Distance,int32 Step,bool bVehicle)
+    {
+        return bVehicle ? FMath::Clamp(Distance + 75.f*Step,450.f,950.f)
+            : FMath::Clamp(Distance + 35.f*Step,180.f,460.f);
+    }
 
     // Actions whose key the player can change.
     enum class EBind : uint8 { Forward, Back, Left, Right, Run, Crouch, Jump, Primary, Use, View, InvertLook, Skin, Leave, Lights, Flip, Home, Count };

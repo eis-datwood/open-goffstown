@@ -13,7 +13,7 @@ public:
     // True once the player picked Play, Host or Join, so later levels skip the main menu.
     virtual void Init() override;
     bool bStarted = false;
-    void ShowMenu(bool bPause);
+    void ShowMenu(bool bPause,bool bOpenCharacter = false);
     void HideMenu();
     bool IsMenuOpen() const { return Menu.IsValid(); }
 private:
@@ -26,6 +26,32 @@ private:
     bool bGraphics = false;
     bool bSettings = false;
     bool bKeys = false;
+    bool bCharacter = false;
+    int32 OutfitPreview = 0;
+    UPROPERTY(Transient) TArray<TObjectPtr<class UTextureRenderTarget2D>> OutfitTargets;
+    UPROPERTY(Transient) TArray<TObjectPtr<class UTexture2D>> OutfitComposites;
+    TArray<TSharedPtr<struct FSlateBrush>> OutfitBrushes;
+    TSharedRef<SWidget> CharacterPanel(bool bPause);
+    const FSlateBrush* OutfitImage(int32 Outfit,bool bPortrait);
+    // The large character view: a live model you can turn with the mouse and zoom with the wheel.
+    TWeakObjectPtr<class ASkeletalMeshActor> LiveModel;
+    TWeakObjectPtr<class ASceneCapture2D> LiveCamera;
+    UPROPERTY(Transient) TObjectPtr<class UTextureRenderTarget2D> LiveTarget;
+    UPROPERTY(Transient) TObjectPtr<class UTexture2D> LiveImage;
+    TSharedPtr<struct FSlateBrush> LiveBrush;
+    int32 LiveOutfit = -1;
+    FTSTicker::FDelegateHandle LiveTick;
+    TWeakObjectPtr<class AStaticMeshActor> LiveBack;
+    float LiveBaseYaw = 0.f;
+    FLinearColor LiveBackdrop = FLinearColor(.003f,.030f,.060f,1.f);
+    float LiveYaw = -20.f, LiveDistance = 285.f, LiveExposure = 0.f;
+    const FSlateBrush* LivePreview(int32 Outfit);
+    void LiveRender();
+    void LiveTurn(float Degrees);
+    void LiveZoom(float Wheel);
+    void LiveClear();
+    void ClearOutfitImages();
+    void EquipOutfit();
     void Rebuild(bool bPause);
     void Play();
     void Host();
