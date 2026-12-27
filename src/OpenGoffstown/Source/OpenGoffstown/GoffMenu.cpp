@@ -168,6 +168,7 @@ void UGoffGameInstance::ShowMenu(bool bPause,bool bOpenCharacter)
 
 void UGoffGameInstance::HideMenu()
 {
+    bMovingMap = false;
     FTSTicker::GetCoreTicker().RemoveTicker(LanTick);
     LanTick.Reset();
     LanList.Reset();
@@ -364,6 +365,12 @@ void UGoffGameInstance::Rebuild(bool bPause)
     else
     {
         Box->AddSlot().AutoHeight().Padding(0,3)[ Button(bPause ? TEXT("Resume") : TEXT("Play (solo)"),[this]{ Play(); }) ];
+        if (bPause && GetWorld()->GetMapName().Contains(TEXT("AleneTown")))
+            Box->AddSlot().AutoHeight().Padding(0,3)[ Button(TEXT("Move minimap"),[this]{
+                MapPreview=GoffSettings::MapPosition;
+                bMovingMap=true;
+                Rebuild(true);
+            }) ];
         if (!bPause)
             Box->AddSlot().AutoHeight().Padding(0,3)[ Button(TEXT("Host a game (LAN)"),[this]{ Host(); }) ];
         Box->AddSlot().AutoHeight().Padding(0,10,0,2)[ Label(TEXT("Games on your network"),14) ];
@@ -393,6 +400,51 @@ void UGoffGameInstance::Rebuild(bool bPause)
     [ SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).Padding(24)
         .BorderBackgroundColor(bCharacter ? FLinearColor(.018f,.047f,.072f,1.f) : FLinearColor(.012f,.02f,.031f,.96f))
         [ SNew(SBox).WidthOverride(bCharacter ? 800 : bGraphics ? 700 : 470)[ Box ] ] ];
+    if (bMovingMap)
+    {
+        Surface->ClearChildren();
+        LanList.Reset();
+        auto Place = [this](const FGeometry& Geometry,const FPointerEvent& Event)
+        {
+            FVector2D Screen;
+            GetGameViewportClient()->GetViewportSize(Screen);
+            const FVector2D Local=Geometry.AbsoluteToLocal(Event.GetScreenSpacePosition());
+            const FVector2D Bounds=Geometry.GetLocalSize();
+            if (Bounds.X<=0 || Bounds.Y<=0) return;
+            const double Margin=24.+GoffSettings::MapSize(Screen.Y)/2.;
+            auto Fraction=[Margin](double Pixel,double Length)
+            {
+                return FMath::Clamp((Pixel-Margin)/FMath::Max(1.,Length-2*Margin),0.,1.);
+            };
+            MapPreview=FVector2D(Fraction(Local.X*Screen.X/Bounds.X,Screen.X),
+                                 Fraction(Local.Y*Screen.Y/Bounds.Y,Screen.Y));
+        };
+        Surface->AddSlot()
+        [
+            SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("NoBorder"))
+            .OnMouseMove_Lambda([Place](const FGeometry& G,const FPointerEvent& E){
+                Place(G,E);
+                return FReply::Handled();
+            })
+            .OnMouseButtonDown_Lambda([this,Place](const FGeometry& G,const FPointerEvent& E){
+                if (E.GetEffectingButton()==EKeys::LeftMouseButton)
+                {
+                    Place(G,E);
+                    GoffSettings::MapPosition=MapPreview;
+                    GoffSettings::Save();
+                    HideMenu();
+                }
+                return FReply::Handled();
+            })
+        ];
+        Surface->AddSlot().HAlign(HAlign_Center).VAlign(VAlign_Top).Padding(0,12)
+        [
+            SNew(SBorder).Visibility(EVisibility::HitTestInvisible)
+            .BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
+            .BorderBackgroundColor(FLinearColor(.01f,.025f,.04f,.95f)).Padding(12)
+            [ Label(TEXT("Move minimap     Click to place     Esc to cancel"),14) ]
+        ];
+    }
     Menu = SNew(SGoffMenuSurface).OnDismiss(FSimpleDelegate::CreateUObject(this,&UGoffGameInstance::HideMenu))[Surface];
     GetGameViewportClient()->AddViewportWidgetContent(Menu.ToSharedRef(),100);
     FTSTicker::GetCoreTicker().RemoveTicker(LanTick);

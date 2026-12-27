@@ -1,4 +1,5 @@
 #include "MapFeatures.h"
+#include "Landscaping.h"
 #include "GoffSettings.h"
 #include "EngineUtils.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -225,6 +226,27 @@ AForest::AForest()
     RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
     bReplicates = true;
     bAlwaysRelevant = true;
+}
+
+void AForest::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+    Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+    DOREPLIFETIME(AForest,bTreeCollision);
+}
+
+void AForest::SetTreeCollision(bool Enabled)
+{
+    if (!HasAuthority()) return;
+    bTreeCollision = Enabled;
+    ApplyTreeCollision();
+    ForceNetUpdate();
+}
+
+void AForest::ApplyTreeCollision()
+{
+    SetActorEnableCollision(bTreeCollision);
+    for (TActorIterator<ATreeSpot> Tree(GetWorld()); Tree; ++Tree)
+        Tree->SetActorEnableCollision(bTreeCollision);
 }
 
 void AForest::RefreshDrawDistance()

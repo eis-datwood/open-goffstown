@@ -64,16 +64,24 @@ public:
     void ApplyPreferredOutfit();
     // Server to the owning client after leaving a car: walking mode is restored there too,
     // otherwise the client keeps the "seated" state and cannot move though the server can.
-    UFUNCTION(Client,Reliable) void ClientResumeWalking(FRotator Facing);
+    UFUNCTION(Client,Reliable) void ClientResumeWalking(FVector ExitLocation, FRotator Facing);
     // Rebuilds the key bindings after the player changes them in Settings.
     void RefreshControls() { if (InputComponent) SetupPlayerInputComponent(InputComponent); }
     // Ignore the use key for a moment: the click that got you out of a car must not also get you back in.
+    UFUNCTION(Server,Reliable,BlueprintCallable) void ServerUse();
+    uint8 RiderSkin() const { return Skin; }
+    bool IsChasing() const { return bThirdPerson; }
+    void EjectBike(FVector Velocity);
+    UFUNCTION(Client,Reliable) void ClientBikeLaunch(FVector Velocity);
     void HoldUse(float Seconds) { NextUse = GetWorld()->GetTimeSeconds() + Seconds; }
 private:
     UPROPERTY(ReplicatedUsing=ApplyDowned) bool bDowned = false;
     UPROPERTY(ReplicatedUsing=ApplySeated) bool bSeated = false;
     UFUNCTION() void ApplySeated();
     UFUNCTION() void ApplyDowned();
+    UPROPERTY(ReplicatedUsing=OnBikeCrash) bool bBikeCrash=false;
+    UFUNCTION() void OnBikeCrash();
+    double CrashTime=0;
     FTimerHandle GetUpTimer;
     double NextUse = 0;
     double LastLookAt = 0;
@@ -126,7 +134,7 @@ private:
     UFUNCTION(Server,Reliable) void ServerDriveState(float Gas,float Brake,float Steer,bool Hand);
     void SendDrive();
     float SentGas = 0, SentBrake = 0, SentSteer = 0; bool bSentHand = false; double SentAt = 0;
-    UFUNCTION(Server,Reliable,BlueprintCallable) void ServerUse();
+
     UFUNCTION(Server,Reliable) void ServerSelect(int32 Slot);
     UFUNCTION(Server,Reliable) void ServerPrimary();
     UFUNCTION(Server,Reliable) void ServerSetSkin(uint8 Value);

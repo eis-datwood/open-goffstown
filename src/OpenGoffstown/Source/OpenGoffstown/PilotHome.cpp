@@ -58,11 +58,16 @@ bool APilotHome::BuildFromBlender()
     {
         auto* Part = NewObject<UStaticMeshComponent>(this,Name);
         Part->SetupAttachment(RootComponent);
+        Part->SetNetAddressable();
+        Part->SetMobility(EComponentMobility::Static);
         Part->SetStaticMesh(Mesh);
         Part->SetRelativeRotation(FRotator(0,180,0));
         Part->SetCollisionEnabled(bCollide ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision);
         Part->RegisterComponent();
     };
+    // Keep the floor in world space. A runtime movable floor causes character
+    // moves to be relative to a component the peer may not have resolved.
+    RootComponent->SetMobility(EComponentMobility::Static);
     Add(Shell,TEXT("BlenderShell"),true);
     // Garage doors: each is cut into horizontal panels (SM_House62_GarageN_Sk). Mesh space to actor space is a
     // half turn about Z. A door's width is its longer horizontal extent; it rolls into the garage along the other.

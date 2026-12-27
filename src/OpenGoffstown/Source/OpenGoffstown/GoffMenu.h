@@ -15,6 +15,8 @@ public:
     bool bStarted = false;
     void ShowMenu(bool bPause,bool bOpenCharacter = false);
     void HideMenu();
+    bool bMovingMap = false;
+    FVector2D MapPreview = FVector2D(1,0);
     bool IsMenuOpen() const { return Menu.IsValid(); }
 private:
     TSharedPtr<class SWidget> Menu;

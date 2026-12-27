@@ -1,5 +1,17 @@
 # Open Goffstown • Project plan
 
+## Sport bike prototype
+
+Two single-seat bikes park beside the Q5 in the driveway at 62 Alene. Mount from either side. The bike uses a scaled Chaos buggy rig with four hidden suspension contacts for arcade stability and two visible wheels. The target is 2.5 times the buggy's flat-road maximum. Rollover below an up-vector Z of 0.3 ejects the rider with capped momentum, a capsule launch and a timed mesh tumble. The bike and rider recover independently. Test each outfit and check remote riders before release.
+
+In a fresh AleneTown editor game run `-benchmark -fps=60 -seconds=44 -ExecCmds=GoffTestBike` and repeat with `-BuggyBaseline`. Compare BikeRun speeds before the forced roll at second 38 and check BikeRider visibility, height and dismount. Add `-BikePhoto` for a parked pose capture.
+
+## Multiplayer and navigation (in testing)
+
+AleneTown has a north-up minimap with nearby players. Escape > Move minimap opens a placement preview. Click to save or Escape to cancel. The HUD section of settings.ini stores MapX and MapY in ten-thousandths of the available width and height so the position survives resolution changes. Test placement on foot and in vehicles at 720p and after restarting. Run `python gis/minimap.py` after rebuilding town-local.json to refresh the compiled road and building spans. Enter opens session chat, Enter sends and Escape cancels. Type / and Tab to complete /treecollision on or off. The alias /treecollison also works. Only the local host can change the session-wide setting. Collision starts enabled. The server limits messages to 160 characters and one per 750 ms.
+
+From the repo root run `tools/test-multiplayer.ps1` after the editor build. It launches a local listen server and joined client with 60 ms simulated lag and 2% packet loss, moves a host-occupied Q5 using physics velocity, and checks for stale moves or unowned RPCs. Compare the RideNet host and guest coordinates after the passenger exits and check chat delivery on both. The script also checks reboarding, the stationary BlenderShell floor, forest collision changes and movement at speed. Repeat manually with latency and packet loss, then walk, reboard and exit on both sides. Check chase motion while the host drives and verify the arrow follows the correct pawn.
+
 ## First playable milestone
 
 Page Up and mouse wheel up move the third-person follow camera closer. Page Down and mouse wheel down move it farther away. The walking arm is bounded to 1.8–4.6 m and the vehicle arm to 4.5–9.5 m. Keep the vehicle zoom separate from the seat and forced rollover views. First-person walking retains scroll-wheel inventory selection.

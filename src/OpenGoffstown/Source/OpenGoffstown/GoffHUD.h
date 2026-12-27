@@ -2,7 +2,31 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/HUD.h"
+#include "GameFramework/PlayerController.h"
 #include "GoffHUD.generated.h"
+
+UCLASS()
+class AGoffController : public APlayerController
+{
+    GENERATED_BODY()
+public:
+    virtual void BeginPlay() override;
+    virtual void SetupInputComponent() override;
+    virtual void EndPlay(const EEndPlayReason::Type Reason) override;
+    TArray<TPair<double,FString>> Messages;
+    bool IsTyping() const { return ChatBox.IsValid(); }
+private:
+    void BeginChat();
+    void CloseChat();
+    TSharedPtr<class SWidget> ChatBox;
+    TWeakPtr<class SEditableTextBox> ChatInput;
+    FString Completion;
+    FText ChatHint;
+    void UpdateHint(const FText& Text);
+    double NextChat = 0;
+    UFUNCTION(Server,Reliable) void ServerChat(const FString& Body);
+    UFUNCTION(Client,Reliable) void ClientChat(const FString& Line);
+};
 
 // Hotbar, crosshair and the label for whatever the crosshair is on.
 UCLASS()
@@ -13,4 +37,6 @@ public:
     virtual void DrawHUD() override;
 private:
     void DrawNameTags();
+    void DrawMapAndChat();
+    UPROPERTY(Transient) TObjectPtr<UTexture2D> TownMap;
 };

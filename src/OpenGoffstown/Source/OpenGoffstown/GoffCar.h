@@ -41,6 +41,7 @@ struct FCarSpec
     TSubclassOf<UChaosVehicleWheel> Front, Rear;
     double TireYaw;   // left tires; right tires are turned 180 more
     bool bCustomAxles = false;
+    bool bBike = false;
 };
 
 // A drivable off-road car. The player walks up and right-clicks to get in; F or right
@@ -76,6 +77,7 @@ public:
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     // Server: put this walker behind the wheel.
     void Enter(AWalker* Walker);
+    bool HasFreeSeat() const;
     float SpeedKmh() const;
     // Server: a seated passenger steps out.
     void Exit(AWalker* Walker);
@@ -96,6 +98,10 @@ public:
     // Server: a rider pressed unstick (0), return home (1) or lights (2).
     void NetCommand(int32 Which);
     void NetDrive(float InGas,float InBrake,float InSteer,bool InHand) { Gas = InGas; Brake = InBrake; Steer = InSteer; bHand = InHand; }
+protected:
+    AWalker* RiderOnBike() const { return Driver.Get(); }
+    bool InsideBike() const { return bSeatView && !bRolloverView; }
+    float BikeSteer() const { return SteerNow; }
 private:
     UPROPERTY() TObjectPtr<class UInputMappingContext> Controls;
     UPROPERTY() TObjectPtr<class UStaticMeshComponent> Hull;
@@ -144,6 +150,25 @@ private:
     UFUNCTION() void LogHit(UPrimitiveComponent* Comp,AActor* Other,UPrimitiveComponent* OtherComp,FVector Impulse,const FHitResult& Hit);
     double LastHitLog = 0;
     UFUNCTION(Server,Reliable) void ServerLamps(bool On);
+};
+
+UCLASS()
+class AGoffSportBike : public AGoffCar
+{
+    GENERATED_BODY()
+public:
+    AGoffSportBike(const FObjectInitializer& Init);
+    virtual void BeginPlay() override;
+    virtual void Tick(float Delta) override;
+private:
+    UPROPERTY() TObjectPtr<class UPoseableMeshComponent> Pilot;
+    UPROPERTY() TArray<TObjectPtr<USceneComponent>> Wheels;
+    UPROPERTY() TObjectPtr<USceneComponent> Fairing;
+    TWeakObjectPtr<AWalker> LastPilot;
+    uint8 LastSkin=255;
+    float Bank=0;
+    void BuildBike();
+    void FitRider(AWalker* Rider);
 };
 
 // Silver 2019 Q5 on the template Chaos chassis.

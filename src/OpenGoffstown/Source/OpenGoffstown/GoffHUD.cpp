@@ -1,4 +1,9 @@
 #include "GoffHUD.h"
+#include "GoffSettings.h"
+#include "MapFeatures.h"
+#include "Widgets/Layout/SBorder.h"
+#include "Widgets/Text/STextBlock.h"
+#include "Styling/CoreStyle.h"
 #include "Exploration.h"
 #include "Inventory.h"
 #include "GoffCar.h"
@@ -43,9 +48,16 @@ void AGoffHUD::DrawNameTags()
 void AGoffHUD::DrawHUD()
 {
     Super::DrawHUD();
+    DrawMapAndChat();
     DrawNameTags();
     if (auto* Car = Cast<AGoffCar>(GetOwningPawn()); Car && Canvas)
     {
+        if (Car->IsA<AGoffSportBike>())
+        {
+            const FString Label=FString::Printf(TEXT("%d km/h    Sport bike    V view    F exit    T return"),FMath::RoundToInt(Car->SpeedKmh()));
+            DrawText(Label,FLinearColor::White,Canvas->SizeX/2-160,Canvas->SizeY-60,GEngine->GetMediumFont());
+            return;
+        }
         const FString Speed = FString::Printf(TEXT("%d km/h     WASD drive   Space handbrake   H lights   V view   R unstick   T return to parking spot   F exit (passenger: right click)"),FMath::RoundToInt(Car->SpeedKmh()));
         DrawText(Speed,FLinearColor::White,Canvas->SizeX/2-190,Canvas->SizeY-60,GEngine->GetMediumFont());
         return;
@@ -104,4 +116,350 @@ void AGoffHUD::DrawHUD()
                 DrawText(Def->Label,FLinearColor::White,W/2-TW/2,Y-TH-8,Font);
             }
     }
+}
+
+#include "GoffMenu.h"
+#include "Engine/GameViewportClient.h"
+#include "Engine/Texture2D.h"
+#include "Widgets/Input/SEditableTextBox.h"
+#include "Widgets/Layout/SBox.h"
+#include "HAL/PlatformTime.h"
+
+void AGoffController::SetupInputComponent()
+{
+    Super::SetupInputComponent();
+    InputComponent->BindKey(EKeys::Enter,IE_Pressed,this,&AGoffController::BeginChat);
+}
+
+namespace
+{
+    const FString TreeCommand = TEXT("/treecollision");
+    const FString TreeAlias = TEXT("/treecollison");
+    const FString Usage = TEXT("/treecollision on | off");
+}
+
+void AGoffController::UpdateHint(const FText& Text)
+{
+    const FString Typed = Text.ToString().TrimStart().ToLower();
+    Completion.Reset();
+    FString Hint = TEXT("SESSION     Enter to send     / commands     Esc to close");
+    if (Typed.StartsWith(TEXT("/")))
+    {
+        Hint = TEXT("Unknown command    ") + Usage;
+        if (TreeCommand.StartsWith(Typed) || TreeAlias.StartsWith(Typed))
+        {
+            Completion = TreeCommand + TEXT(" ");
+            Hint = Usage + TEXT("    Tab to complete");
+        }
+        else if (Typed.StartsWith(TreeCommand + TEXT(" ")) || Typed.StartsWith(TreeAlias + TEXT(" ")))
+        {
+            FString Cmd, Arg;
+            Typed.Split(TEXT(" "),&Cmd,&Arg);
+            Arg.TrimStartAndEndInline();
+            Hint = Usage;
+            for (const FString Option : {FString(TEXT("on")),FString(TEXT("off"))})
+                if (Option.StartsWith(Arg))
+                {
+                    Completion = TreeCommand + TEXT(" ") + Option;
+                    Hint += TEXT("    Tab: ") + Option;
+                    break;
+                }
+        }
+    }
+    ChatHint = FText::FromString(Hint);
+}
+
+void AGoffController::BeginChat()
+{
+    auto* GI = Cast<UGoffGameInstance>(GetGameInstance());
+    auto* View = GetWorld()->GetGameViewport();
+    if (!View || !GI || GI->IsMenuOpen() || IsTyping() || !IsLocalController()) return;
+    UpdateHint(FText::GetEmpty());
+    TSharedPtr<SEditableTextBox> Edit;
+    ChatBox = SNew(SBox).HAlign(HAlign_Left).VAlign(VAlign_Bottom).Padding(24,96)
+    [
+        SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
+        .BorderBackgroundColor(FLinearColor(.012f,.035f,.06f,.96f)).Padding(12)
+        [
+            SNew(SVerticalBox)
+            +SVerticalBox::Slot().AutoHeight().Padding(0,0,0,8)
+            [
+                SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",14)).ColorAndOpacity(FLinearColor(.29f,.88f,.82f))
+                .Text_Lambda([this]{ return ChatHint; })
+            ]
+            +SVerticalBox::Slot().AutoHeight()
+            [
+            SAssignNew(Edit,SEditableTextBox)
+            .Font(FCoreStyle::GetDefaultFontStyle("Regular",18))
+            .MinDesiredWidth(440)
+            .HintText(FText::FromString(TEXT("Message everyone...")))
+            .OnTextChanged_UObject(this,&AGoffController::UpdateHint)
+            .OnKeyDownHandler(FOnKeyDown::CreateWeakLambda(this,[this](const FGeometry&,const FKeyEvent& Key)
+            {
+                if (Key.GetKey()==EKeys::Tab)
+                {
+                    if (auto Input=ChatInput.Pin(); Input && !Completion.IsEmpty())
+                    {
+                        Input->SetText(FText::FromString(Completion));
+                        Input->GoTo(ETextLocation::EndOfDocument);
+                    }
+                    return FReply::Handled();
+                }
+                if (Key.GetKey()!=EKeys::Escape) return FReply::Unhandled();
+                CloseChat();
+                return FReply::Handled();
+            }))
+            .OnTextCommitted_Lambda([Weak=TWeakObjectPtr<AGoffController>(this)](const FText& Text,ETextCommit::Type Reason)
+            {
+                if (!Weak.IsValid() || !Weak->IsTyping()) return;
+                if (Reason==ETextCommit::OnEnter) Weak->ServerChat(Text.ToString().Left(160));
+                Weak->CloseChat();
+            })
+        ]
+        ]
+    ];
+    ChatInput=Edit;
+    View->AddViewportWidgetContent(ChatBox.ToSharedRef(),50);
+    FlushPressedKeys();
+    SetInputMode(FInputModeUIOnly().SetWidgetToFocus(Edit));
+}
+
+void AGoffController::CloseChat()
+{
+    if (!ChatBox) return;
+    auto Box = MoveTemp(ChatBox);
+    if (auto* View = GetWorld()->GetGameViewport()) View->RemoveViewportWidgetContent(Box.ToSharedRef());
+    SetInputMode(FInputModeGameOnly());
+}
+
+void AGoffController::EndPlay(const EEndPlayReason::Type Reason)
+{
+    CloseChat();
+    Super::EndPlay(Reason);
+}
+
+void AGoffController::ServerChat_Implementation(const FString& Body)
+{
+    const double Now = FPlatformTime::Seconds();
+    if (!PlayerState || Body.Len()>160) return;
+    if (Now < NextChat) { ClientChat(TEXT("Please wait a moment before sending again.")); return; }
+    auto Clean = [](FString S)
+    {
+        for (TCHAR& C : S) if (C < 32 || C==0x2028 || C==0x2029) C=' ';
+        return S.TrimStartAndEnd();
+    };
+    const FString Message = Clean(Body);
+    if (Message.IsEmpty()) return;
+    NextChat = Now + .75;
+    if (Message.StartsWith(TEXT("/")))
+    {
+        TArray<FString> Words;
+        Message.ToLower().ParseIntoArrayWS(Words);
+        if (Words.Num()!=2 || (Words[0]!=TreeCommand && Words[0]!=TreeAlias) ||
+            (Words[1]!=TEXT("on") && Words[1]!=TEXT("off")))
+        {
+            ClientChat(TEXT("Usage   ") + Usage);
+            return;
+        }
+        if (!IsLocalController())
+        {
+            ClientChat(TEXT("Only the host can change tree collision."));
+            return;
+        }
+        TActorIterator<AForest> Forest(GetWorld());
+        if (!Forest) { ClientChat(TEXT("No forest on this map.")); return; }
+        Forest->SetTreeCollision(Words[1]==TEXT("on"));
+        for (auto It=GetWorld()->GetPlayerControllerIterator(); It; ++It)
+            if (auto* Target=Cast<AGoffController>(It->Get())) Target->ClientChat(TEXT("Tree collision is ") + Words[1]);
+        return;
+    }
+    const FString Line = Clean(PlayerState->GetPlayerName().Left(24)) + TEXT("  >  ") + Message;
+    for (auto It=GetWorld()->GetPlayerControllerIterator(); It; ++It)
+        if (auto* Target=Cast<AGoffController>(It->Get())) Target->ClientChat(Line);
+}
+
+void AGoffController::ClientChat_Implementation(const FString& Line)
+{
+    if (Messages.Num()>=6) Messages.RemoveAt(0);
+    Messages.Emplace(FPlatformTime::Seconds(),Line);
+}
+
+void AGoffHUD::DrawMapAndChat()
+{
+    auto* PC = Cast<AGoffController>(PlayerOwner);
+    auto* GI = Cast<UGoffGameInstance>(GetGameInstance());
+    APawn* Pawn = GetOwningPawn();
+    if (!PC || !Canvas || !Pawn || !GI || (GI->IsMenuOpen() && !GI->bMovingMap)) return;
+    const float W=Canvas->SizeX, H=Canvas->SizeY;
+    UFont* Font=GEngine->GetMediumFont();
+    constexpr float ChatScale=1.45f;
+    float SampleWidth,SampleHeight;
+    GetTextSize(TEXT("Ag"),SampleWidth,SampleHeight,Font,ChatScale);
+    const float Row=FMath::CeilToFloat(SampleHeight)+6.f;
+    float Y=H-(PC->IsTyping() ? 198 : 122)-Row;
+    for (int32 I=PC->Messages.Num()-1; I>=0; --I)
+    {
+        const auto& Entry=PC->Messages[I];
+        if (!PC->IsTyping() && FPlatformTime::Seconds()-Entry.Key>12) break;
+        FString Rest=Entry.Value;
+        TArray<FString> Lines;
+        while (!Rest.IsEmpty())
+        {
+            int32 Count=Rest.Len();
+            float Width, Height;
+            GetTextSize(Rest,Width,Height,Font,ChatScale);
+            while (Width>W*.41f && Count>1)
+            {
+                Count=FMath::Max(1,Count*3/4);
+                GetTextSize(Rest.Left(Count),Width,Height,Font,ChatScale);
+            }
+            Lines.Add(Rest.Left(Count));
+            Rest.RightChopInline(Count);
+        }
+        for (int32 J=Lines.Num()-1; J>=0; --J)
+        {
+            if (Y<12) break;
+            DrawRect(FLinearColor(.01,.02,.04,.80),20,Y,W*.42f+12,Row);
+            DrawText(Lines[J],FLinearColor::White,26,Y+3,Font,ChatScale);
+            Y-=Row;
+        }
+        if (Y<100) break;
+    }
+    if (!PC->IsTyping()) DrawText(TEXT("[Enter]  Chat"),FLinearColor::White,24,H-110,Font,ChatScale);
+    if (!GetWorld()->GetMapName().Contains(TEXT("AleneTown"))) return;
+    if (!TownMap)
+    {
+        static const uint16 Runs[][4] = {
+#include "Minimap.inc"
+        };
+        const FColor Palette[]={FColor(28,64,62),FColor(86,120,122),FColor(211,226,220),FColor(199,158,108)};
+        TArray<FColor> Pixels;
+        Pixels.Init(Palette[0],504*504);
+        for (const auto& Run:Runs)
+            for (int X=Run[1]; X<Run[2]; ++X) Pixels[Run[0]*504+X]=Palette[Run[3]];
+        TownMap=UTexture2D::CreateTransient(504,504,PF_B8G8R8A8);
+        auto& Data=TownMap->GetPlatformData()->Mips[0].BulkData;
+        FMemory::Memcpy(Data.Lock(LOCK_READ_WRITE),Pixels.GetData(),Pixels.Num()*sizeof(FColor));
+        Data.Unlock();
+        TownMap->UpdateResource();
+    }
+    const FVector2D Position=GI->bMovingMap ? GI->MapPreview : GoffSettings::MapPosition;
+    const float Size=GoffSettings::MapSize(H);
+    const float X=24+Position.X*(W-Size-48), Top=24+Position.Y*(H-Size-48);
+    const AActor* Anchor=Pawn->GetAttachParentActor() ? Pawn->GetAttachParentActor() : Pawn;
+    const FVector Location=Anchor->GetActorLocation();
+    constexpr double Span=42000;
+    const double U=FMath::Clamp(.5+(Location.X-Span/2)/100800,0.,1.-Span/100800);
+    const double V=FMath::Clamp(.5+(Location.Y-Span/2)/100800,0.,1.-Span/100800);
+    DrawRect(FLinearColor(.01,.02,.04,.92),X-4,Top-4,Size+8,Size+8);
+    DrawTexture(TownMap,X,Top,Size,Size,U,V,Span/100800,Span/100800);
+    auto Point=[&](FVector P){return FVector2D(X+Size*((.5-U)*100800+P.X)/Span,Top+Size*((.5-V)*100800+P.Y)/Span);};
+    for (TActorIterator<AWalker> It(GetWorld());It;++It)
+    {
+        if (*It==Pawn || !It->GetPlayerState() || It->GetAttachParentActor()==Anchor) continue;
+        const auto Dot=Point(It->GetActorLocation());
+        if (Dot.X>X && Dot.Y>Top && Dot.X<X+Size && Dot.Y<Top+Size)
+            DrawRect(FLinearColor(.1,.8,1),Dot.X-3,Dot.Y-3,6,6);
+    }
+    DrawText(TEXT("N"),FLinearColor::White,X+6,Top+4,Font);
+    const auto P=Point(Location);
+    const FVector2D D=FVector2D(Anchor->GetActorForwardVector()).GetSafeNormal();
+    for (double Sign:{-1.,1.})
+    {
+        const auto A=P+D*9., B=P-D*5.+FVector2D(-D.Y,D.X)*Sign*6.;
+        DrawLine(A.X,A.Y,B.X,B.Y,FLinearColor::Black,6);
+        DrawLine(A.X,A.Y,B.X,B.Y,FLinearColor(1,.65,.04),3);
+    }
+}
+
+void AGoffController::BeginPlay()
+{
+    Super::BeginPlay();
+#if WITH_EDITOR
+    if (!IsLocalController() || !FParse::Param(FCommandLine::Get(),TEXT("CheckRideNet"))) return;
+    FTimerHandle Timer;
+    GetWorldTimerManager().SetTimer(Timer,FTimerDelegate::CreateWeakLambda(this,
+        [this,Step=0,Car=TWeakObjectPtr<AGoffCar>(),Guest=TWeakObjectPtr<AWalker>(),Start=FVector::ZeroVector]() mutable
+    {
+        auto* Me=Cast<AWalker>(GetPawn());
+        if (!Me || Step>100) return;
+        if (auto* GI=Cast<UGoffGameInstance>(GetGameInstance()); GI && GI->IsMenuOpen()) GI->HideMenu();
+        if (HasAuthority() && Step==60)
+        {
+            UpdateHint(FText::FromString(TEXT("/")));
+            UE_LOG(LogTemp,Display,TEXT("RideNet completion %s"),*Completion);
+            ServerChat(TEXT("/treecollison off"));
+        }
+        if (HasAuthority() && Step==78) ServerChat(TEXT("/treecollision on"));
+        if (HasAuthority() ? (Step==70 || Step==88) : (Step==46 || Step==64))
+            for (TActorIterator<AForest> Forest(GetWorld()); Forest; ++Forest)
+                UE_LOG(LogTemp,Display,TEXT("RideNet trees %d"),Forest->GetActorEnableCollision());
+        if (!HasAuthority())
+        {
+            if (!Step && !Me->GetAttachParentActor()) return;
+            if (!Step) ServerChat(TEXT("ride check"));
+            if (Step<2 && Me->GetAttachParentActor())
+            {
+                if (!Step) UE_LOG(LogTemp,Display,TEXT("RideNet moving damping %.2f"),CastChecked<AGoffCar>(Me->GetAttachParentActor())->GetMesh()->GetLinearDamping());
+                Step=1;
+                return;
+            }
+            if (++Step==6)
+            {
+                UE_LOG(LogTemp,Display,TEXT("RideNet guest %s chat=%d"),*Me->GetActorLocation().ToString(),Messages.Num());
+            }
+            if (Step==9) Me->ServerUse();
+            if (Step==13)
+            {
+                UE_LOG(LogTemp,Display,TEXT("RideNet reboard %d"),Me->GetAttachParentActor()!=nullptr);
+                if (Me->GetAttachParentActor()) Me->ServerUse();
+            }
+            if (Step==32 || Step==70)
+                UE_LOG(LogTemp,Display,TEXT("RideNet interior guest %s %s"),*GetNameSafe(Me->GetMovementBaseObject()),*Me->GetActorLocation().ToString());
+            return;
+        }
+        if (!Step)
+        {
+            for (TActorIterator<AWalker> It(GetWorld());It;++It)
+                if (!It->IsLocallyControlled() && It->GetController()) Guest=*It;
+            if (!Guest.IsValid() || !Guest->GetController()->IsPlayerController()) return;
+            for (TActorIterator<AGoffCar> It(GetWorld());It;++It)
+                if (It->IsA<AGoffQ5>()) { Car=*It; break; }
+            if (!Car.IsValid()) return;
+            Start=Car->GetActorLocation();
+            Me->SetActorLocation(Start-Car->GetActorRightVector()*200);
+            Guest->SetActorLocation(Start+Car->GetActorRightVector()*200);
+            Car->Enter(Me);
+            Car->Enter(Guest.Get());
+        }
+        if (!Car.IsValid() || !Guest.IsValid()) return;
+        ++Step;
+        if (Step==10) Car->GetMesh()->SetPhysicsLinearVelocity(Car->GetActorForwardVector()*800);
+        if (Step==25)
+        {
+            UE_LOG(LogTemp,Display,TEXT("RideNet distance %.1f"),FVector::Dist(Start,Car->GetActorLocation()));
+            Car->Exit(Guest.Get());
+        }
+        if (Step==48 && !Guest->GetAttachParentActor())
+        {
+            for (TActorIterator<APilotHome> It(GetWorld()); It; ++It)
+            {
+                const FVector Foyer=It->GetActorTransform().TransformPosition(FVector(0,80,100));
+                Guest->SetActorLocation(Foyer,false,nullptr,ETeleportType::TeleportPhysics);
+                Guest->ClientResumeWalking(Foyer,FRotator::ZeroRotator);
+                break;
+            }
+        }
+        if (Step==56 || Step==94)
+            UE_LOG(LogTemp,Display,TEXT("RideNet interior host %s %s"),*GetNameSafe(Guest->GetMovementBaseObject()),*Guest->GetActorLocation().ToString());
+        if (Step==96)
+        {
+            Car->SetActorLocationAndRotation(FVector(4550,6300,3440),FRotator(0,90,0),false,nullptr,ETeleportType::TeleportPhysics);
+            Guest->SetActorLocation(Car->GetActorLocation()+Car->GetActorRightVector()*200);
+            Car->Enter(Guest.Get());
+        }
+        if (Step==100) Car->GetMesh()->SetPhysicsLinearVelocity(FVector(0,4000,-170));
+        if (Step==30) UE_LOG(LogTemp,Display,TEXT("RideNet host %s chat=%d"),*Guest->GetActorLocation().ToString(),Messages.Num());
+    }),.2f,true);
+#endif
 }

@@ -11,6 +11,7 @@
 
 namespace GoffSettings
 {
+    FVector2D MapPosition(1,0);
     FString OutfitId = TEXT("manny-classic");
     bool bInvertLook = false;
     bool bAlwaysRun = true;
@@ -147,6 +148,10 @@ namespace GoffSettings
         }
         Config.GetBool(TEXT("Controls"),TEXT("InvertLook"),bInvertLook);
         Config.GetBool(TEXT("Controls"),TEXT("AlwaysRun"),bAlwaysRun);
+        int32 X=10000, Y=0;
+        Config.GetInt(TEXT("HUD"),TEXT("MapX"),X);
+        Config.GetInt(TEXT("HUD"),TEXT("MapY"),Y);
+        MapPosition=FVector2D(FMath::Clamp(X,0,10000),FMath::Clamp(Y,0,10000))/10000.;
         Config.GetString(TEXT("Character"),TEXT("Outfit"),OutfitId);
         for (int32 I=0;I<(int32)EBind::Count;++I)
         {
@@ -159,6 +164,8 @@ namespace GoffSettings
     void Save()
     {
         FConfigFile Config;
+        Config.SetString(TEXT("HUD"),TEXT("MapX"),*FString::FromInt(FMath::RoundToInt(MapPosition.X*10000)));
+        Config.SetString(TEXT("HUD"),TEXT("MapY"),*FString::FromInt(FMath::RoundToInt(MapPosition.Y*10000)));
         Config.SetString(TEXT("Character"),TEXT("Outfit"),*OutfitId);
         Config.SetString(TEXT("Controls"),TEXT("InvertLook"),bInvertLook ? TEXT("True") : TEXT("False"));
         Config.SetString(TEXT("Controls"),TEXT("AlwaysRun"),bAlwaysRun ? TEXT("True") : TEXT("False"));
