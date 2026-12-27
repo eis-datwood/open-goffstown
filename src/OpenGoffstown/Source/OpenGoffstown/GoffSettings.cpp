@@ -1,6 +1,7 @@
 #include "GoffSettings.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/Paths.h"
+#include "Misc/CommandLine.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformProcess.h"
 #include "HAL/IConsoleManager.h"
@@ -10,6 +11,7 @@
 
 namespace GoffSettings
 {
+    FString OutfitId = TEXT("manny-classic");
     bool bInvertLook = false;
     bool bAlwaysRun = true;
 
@@ -24,7 +26,7 @@ namespace GoffSettings
                 {TEXT("Run"),TEXT("Run / walk (Shift)"),EKeys::LeftShift}, {TEXT("Crouch"),TEXT("Crouch"),EKeys::LeftControl},
                 {TEXT("Jump"),TEXT("Jump / handbrake"),EKeys::SpaceBar},  {TEXT("Primary"),TEXT("Use held item"),EKeys::LeftMouseButton},
                 {TEXT("Use"),TEXT("Interact / get in car"),EKeys::RightMouseButton}, {TEXT("View"),TEXT("First / third person"),EKeys::V},
-                {TEXT("InvertLook"),TEXT("Flip mouse Y"),EKeys::Y}, {TEXT("Skin"),TEXT("Change outfit"),EKeys::K},
+                {TEXT("InvertLook"),TEXT("Flip mouse Y"),EKeys::Y}, {TEXT("Skin"),TEXT("Character screen"),EKeys::K},
                 {TEXT("Leave"),TEXT("Leave car"),EKeys::F},        {TEXT("Lights"),TEXT("Car lights"),EKeys::H},
                 {TEXT("Flip"),TEXT("Flip car upright"),EKeys::R},  {TEXT("Home"),TEXT("Return car home"),EKeys::T}};
             return Table[(int32)A];
@@ -37,6 +39,11 @@ namespace GoffSettings
         }
         FString File()
         {
+#if !UE_BUILD_SHIPPING
+            FString TestFile;
+            if (FParse::Value(FCommandLine::Get(),TEXT("GoffPreferences="),TestFile)
+                && !FPaths::IsRelative(TestFile)) return TestFile;
+#endif
             return FPaths::Combine(FPlatformProcess::UserSettingsDir(),TEXT("OpenGoffstown/Preferences/settings.ini"));
         }
 
@@ -140,6 +147,7 @@ namespace GoffSettings
         }
         Config.GetBool(TEXT("Controls"),TEXT("InvertLook"),bInvertLook);
         Config.GetBool(TEXT("Controls"),TEXT("AlwaysRun"),bAlwaysRun);
+        Config.GetString(TEXT("Character"),TEXT("Outfit"),OutfitId);
         for (int32 I=0;I<(int32)EBind::Count;++I)
         {
             FString Name;
@@ -151,6 +159,7 @@ namespace GoffSettings
     void Save()
     {
         FConfigFile Config;
+        Config.SetString(TEXT("Character"),TEXT("Outfit"),*OutfitId);
         Config.SetString(TEXT("Controls"),TEXT("InvertLook"),bInvertLook ? TEXT("True") : TEXT("False"));
         Config.SetString(TEXT("Controls"),TEXT("AlwaysRun"),bAlwaysRun ? TEXT("True") : TEXT("False"));
         for (int32 I=0;I<(int32)EBind::Count;++I) Config.SetString(TEXT("Keys"),Entry((EBind)I).Id,*Keys()[I].ToString());

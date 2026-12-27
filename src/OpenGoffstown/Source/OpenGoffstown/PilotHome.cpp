@@ -13,6 +13,8 @@ APilotHome::APilotHome()
     RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Threshold"));
     bReplicates = true;
     bAlwaysRelevant = true;
+    PrimaryActorTick.bCanEverTick = true;
+    PrimaryActorTick.bStartWithTickEnabled = true;
     static ConstructorHelpers::FObjectFinder<UStaticMesh> Shape(TEXT("/Engine/BasicShapes/Cube.Cube"));
     static ConstructorHelpers::FObjectFinder<UMaterialInterface> Paint(TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
     Cube = Shape.Object;
@@ -34,7 +36,7 @@ void APilotHome::BeginPlay()
         {
             It->SetActorHiddenInGame(true);
             It->SetActorEnableCollision(false);
-            Build();
+            if (!BuildFromBlender()) Build();
             ApplyState();
             return;
         }
@@ -42,11 +44,95 @@ void APilotHome::BeginPlay()
     UE_LOG(LogTemp,Error,TEXT("Building 6040 missing. Retaining the existing town geometry."));
 }
 
+// goff.BlenderHouse 0 brings back the original procedural house for comparison.
+static TAutoConsoleVariable<int32> CVarBlenderHouse(TEXT("goff.BlenderHouse"),1,TEXT("Use the Blender model of 62 Alene Lane when it is imported"));
+
+// The Blender model (blender/houses/62-alene-lane). Its origin is the front door threshold, the same
+// anchor as this actor. Blender faces -Y and Unreal flips Y on import, so it is turned half a circle.
+bool APilotHome::BuildFromBlender()
+{
+    if (!CVarBlenderHouse.GetValueOnGameThread()) return false;
+    auto* Shell = LoadObject<UStaticMesh>(nullptr,TEXT("/Game/OpenGoffstown/Buildings/62-alene-lane/SM_House62.SM_House62"));
+    if (!Shell) return false;
+    auto Add = [&](UStaticMesh* Mesh,const TCHAR* Name,bool bCollide)
+    {
+        auto* Part = NewObject<UStaticMeshComponent>(this,Name);
+        Part->SetupAttachment(RootComponent);
+        Part->SetStaticMesh(Mesh);
+        Part->SetRelativeRotation(FRotator(0,180,0));
+        Part->SetCollisionEnabled(bCollide ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision);
+        Part->RegisterComponent();
+    };
+    Add(Shell,TEXT("BlenderShell"),true);
+    // Garage doors: each is cut into horizontal panels (SM_House62_GarageN_Sk). Mesh space to actor space is a
+    // half turn about Z. A door's width is its longer horizontal extent; it rolls into the garage along the other.
+    for (int32 I=1;I<=2;++I)
+    {
+        TArray<UStaticMesh*> Panels;
+        FBox Whole(ForceInit);
+        for (int32 K=0;K<GarageSections;++K)
+        {
+            auto* Leaf = LoadObject<UStaticMesh>(nullptr,*FString::Printf(TEXT("/Game/OpenGoffstown/Buildings/62-alene-lane/SM_House62_Garage%d_S%d.SM_House62_Garage%d_S%d"),I,K,I,K));
+            if (!Leaf) break;
+            Panels.Add(Leaf);
+            Whole += Leaf->GetBounds().GetBox();
+        }
+        if (Panels.Num() != GarageSections) continue;
+        const FVector C = Whole.GetCenter(), E = Whole.GetExtent();
+        const FVector Mid(-C.X,-C.Y,C.Z);
+        const FVector Thin = E.X > E.Y ? FVector::YAxisVector : FVector::XAxisVector;
+        const FVector House = Shell->GetBounds().Origin;
+        const FVector Inward = Thin * (FVector::DotProduct(FVector(-House.X,-House.Y,0) - FVector(Mid.X,Mid.Y,0),Thin) >= 0 ? 1. : -1.);
+        for (int32 K=0;K<GarageSections;++K)
+        {
+            auto* Part = NewObject<UStaticMeshComponent>(this,*FString::Printf(TEXT("GarageDoor%d_%d"),I,K));
+            Part->SetupAttachment(RootComponent);
+            Part->SetStaticMesh(Panels[K]);
+            Part->SetRelativeRotation(FRotator(0,180,0));
+            Part->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+            Part->RegisterComponent();
+            const FVector O = Panels[K]->GetBounds().Origin;
+            PanelAt.Add(FVector(-O.X,-O.Y,O.Z));
+            Garage.Add(Part);
+        }
+        GarageAt.Add(Mid);
+        GarageIn.Add(Inward);
+        GarageAxis.Add(FVector::CrossProduct(FVector::UpVector,Inward).GetSafeNormal());
+        GarageTop.Add(C.Z + E.Z);
+        GarageT.Add(0.f);
+    }
+    // Doors: one mesh each, hinged on the edge the table (written by the Blender export) gives. Closed doors block.
+    struct FLeafSpec { const TCHAR* Name; FVector Hinge; };
+    static const FLeafSpec Specs[] = {
+#include "PilotHomeDoors.inc"
+    };
+    for (const FLeafSpec& Spec : Specs)
+    {
+        auto* Mesh = LoadObject<UStaticMesh>(nullptr,*FString::Printf(TEXT("/Game/OpenGoffstown/Buildings/62-alene-lane/SM_House62_%s.SM_House62_%s"),Spec.Name,Spec.Name));
+        if (!Mesh) continue;
+        auto* Part = NewObject<UStaticMeshComponent>(this,Spec.Name);
+        Part->SetupAttachment(RootComponent);
+        Part->SetStaticMesh(Mesh);
+        Part->SetRelativeRotation(FRotator(0,180,0));
+        Part->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+        Part->RegisterComponent();
+        const FVector O = Mesh->GetBounds().Origin;
+        LeafAt.Add(FVector(-O.X,-O.Y,O.Z));
+        LeafHinge.Add(Spec.Hinge);
+        LeafSlide.Add(FCString::Strcmp(Spec.Name,TEXT("Door_Slider")) == 0 ? FVector(73,0,0) : FVector::ZeroVector);
+        LeafT.Add(0.f);
+        Leaves.Add(Part);
+    }
+    return true;
+}
+
 void APilotHome::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(APilotHome,Open);
     DOREPLIFETIME(APilotHome,Lit);
+    DOREPLIFETIME(APilotHome,GarageOpen);
+    DOREPLIFETIME(APilotHome,LeafOpen);
 }
 
 namespace
@@ -57,6 +143,8 @@ namespace
 
 void APilotHome::ApplyState()
 {
+    // The garage doors move in Tick toward their replicated target.
+    SetActorTickEnabled(true);
     if (!Door) return;
     const double Yaw = FMath::DegreesToRadians(Open ? DoorSwing : 0.);
     Door->SetRelativeLocation(FVector(-DoorHalf+DoorHalf*FMath::Cos(Yaw),
@@ -65,8 +153,122 @@ void APilotHome::ApplyState()
     for (auto& Light : Lights) Light->SetVisibility(Lit);
 }
 
+// A sectional door rolls up its track: panels rise straight up just inside the opening, follow a quarter
+// bend and end lying flat under the ceiling, stacked in their original order. Each panel's place on the track
+// is its distance below the bend plus how far the door has travelled.
+void APilotHome::PoseGarage(int32 I)
+{
+    constexpr double Clear = 12;                    // how far the track sits inside the wall
+    // The rolled-up door must lie under the garage ceiling, which is the family room floor just above the
+    // top of the opening. A tight bend that ends 15 cm under the top of the opening keeps it below the floor.
+    const double Radius = 8.;
+    const double Head = GarageTop[I] - 15. - Radius;
+    const double Quarter = HALF_PI * Radius;
+    const FVector Up = FVector::UpVector;
+    // The lowest panel must finish flat, so the door travels this far in all.
+    double Lowest = Head;
+    for (int32 K=0;K<GarageSections;++K) Lowest = FMath::Min(Lowest,PanelAt[I*GarageSections+K].Z);
+    const double Travel = (Head - Lowest) + Quarter + 30;
+    const float T = GarageT[I];
+    const double U = Travel * (T*T*(3.f - 2.f*T));
+    const double Ease = FMath::Min(1.,U / 30.);
+    for (int32 K=0;K<GarageSections;++K)
+    {
+        const FVector At = PanelAt[I*GarageSections+K];
+        const double Along = U - (Head - At.Z);      // distance past the bend (negative: still on the straight)
+        double Phi = 0, Dx = 0, Dz = U;
+        if (Along > Quarter) { Phi = HALF_PI; Dx = Radius + (Along - Quarter); Dz = Head + Radius - At.Z; }
+        else if (Along > 0)  { Phi = Along / Radius; Dx = Radius * (1 - FMath::Cos(Phi)); Dz = Head + Radius * FMath::Sin(Phi) - At.Z; }
+        Dx += Clear * Ease;
+        const FQuat Turn(GarageAxis[I],Phi);
+        auto* Part = Garage[I*GarageSections+K].Get();
+        Part->SetRelativeRotation(Turn * FQuat(FRotator(0,180,0)));
+        Part->SetRelativeLocation(At + GarageIn[I]*Dx + Up*Dz - Turn.RotateVector(At));
+        // The panels keep blocking while they travel: nobody walks through a rising door.
+        Part->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+    }
+}
+
+// A hinged door swings 90 degrees about its hinge edge (a yaw of -90 in actor space, see the Blender export).
+// It only blocks while closed.
+void APilotHome::PoseLeaf(int32 I)
+{
+    const float T = LeafT[I];
+    if (!LeafSlide[I].IsZero())
+    {
+        Leaves[I]->SetRelativeRotation(FRotator(0,180,0));
+        Leaves[I]->SetRelativeLocation(LeafSlide[I] * (T*T*(3.f - 2.f*T)));
+        Leaves[I]->SetCollisionEnabled(T > .02f ? ECollisionEnabled::NoCollision : ECollisionEnabled::QueryAndPhysics);
+        return;
+    }
+    const double Angle = -90. * (T*T*(3.f - 2.f*T));
+    const FQuat Turn(FVector::UpVector,FMath::DegreesToRadians(Angle));
+    const FVector H = LeafHinge[I];
+    Leaves[I]->SetRelativeRotation(Turn * FQuat(FRotator(0,180,0)));
+    Leaves[I]->SetRelativeLocation(H - Turn.RotateVector(H));
+    Leaves[I]->SetCollisionEnabled(T > .02f ? ECollisionEnabled::NoCollision : ECollisionEnabled::QueryAndPhysics);
+}
+
+void APilotHome::Tick(float Delta)
+{
+    Super::Tick(Delta);
+    bool bMoving = false;
+    for (int32 I=0;I<Leaves.Num() && I<LeafT.Num() && I<LeafHinge.Num();++I)
+    {
+        const float Goal = ((LeafOpen >> I) & 1) ? 1.f : 0.f;
+        if (FMath::IsNearlyEqual(LeafT[I],Goal)) continue;
+        LeafT[I] = FMath::FInterpConstantTo(LeafT[I],Goal,Delta,1.f/.7f);
+        PoseLeaf(I);
+        bMoving = true;
+    }
+    for (int32 I=0;I<GarageT.Num() && I<GarageAxis.Num() && (I+1)*GarageSections<=Garage.Num();++I)
+    {
+        const float Goal = ((GarageOpen >> I) & 1) ? 1.f : 0.f;
+        if (FMath::IsNearlyEqual(GarageT[I],Goal)) continue;
+        GarageT[I] = FMath::FInterpConstantTo(GarageT[I],Goal,Delta,1.f/4.f);
+        PoseGarage(I);
+        bMoving = true;
+    }
+    if (!bMoving) SetActorTickEnabled(false);
+}
+
 void APilotHome::Use(AWalker* Walker)
 {
+    // The garage doors: the one you are close to and looking at.
+    int32 Best = -1;
+    double BestAim = .8;
+    const FVector Eye = Walker->GetActorLocation() + FVector(0,0,76);
+    for (int32 I=0;I<GarageAt.Num();++I)
+    {
+        const FVector At = GetActorTransform().TransformPosition(GarageAt[I]);
+        if (FVector::Dist(At,Eye) > 420) continue;
+        const double Aim = FVector::DotProduct(Walker->GetControlRotation().Vector(),(At-Eye).GetSafeNormal());
+        if (Aim > BestAim) { BestAim = Aim; Best = I; }
+    }
+    // The hinged doors: the nearest one you are looking at wins over a garage door if you aim at it more squarely.
+    int32 BestLeaf = -1;
+    double LeafAim = .88;
+    for (int32 I=0;I<LeafAt.Num();++I)
+    {
+        const FVector At = GetActorTransform().TransformPosition(LeafAt[I]);
+        if (FVector::Dist(At,Eye) > 300) continue;
+        const double Aim = FVector::DotProduct(Walker->GetControlRotation().Vector(),(At-Eye).GetSafeNormal());
+        if (Aim > LeafAim) { LeafAim = Aim; BestLeaf = I; }
+    }
+    if (BestLeaf >= 0 && (Best < 0 || LeafAim > BestAim))
+    {
+        LeafOpen ^= (1 << BestLeaf);
+        ApplyState();
+        ForceNetUpdate();
+        return;
+    }
+    if (Best >= 0)
+    {
+        GarageOpen ^= (1 << Best);
+        ApplyState();
+        ForceNetUpdate();
+        return;
+    }
     if (!Door) return;
     FVector P = GetActorTransform().InverseTransformPosition(Walker->GetActorLocation());
     if (FMath::Abs(P.Z-90)>130) return;

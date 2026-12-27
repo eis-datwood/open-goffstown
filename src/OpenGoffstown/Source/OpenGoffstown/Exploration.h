@@ -53,11 +53,22 @@ public:
     // Server: seated in a car. Replicated, because collision settings are not: every machine
     // must turn this walker's capsule off, or it fights the car it rides in.
     void SetSeated(bool bSeat) { bSeated = bSeat; ApplySeated(); }
+    bool HasSeatedPreview() const;
+    void RefreshSeatAppearance();
+    static int32 OutfitCount();
+    static const TCHAR* OutfitName(int32 Index);
+    static const TCHAR* OutfitId(int32 Index);
+    static int32 PreferredOutfit();
+    static int32 OutfitIndex(const FString& Id);
+    static bool SetupOutfitPreview(USkeletalMeshComponent* Mesh,int32 Index);
+    void ApplyPreferredOutfit();
     // Server to the owning client after leaving a car: walking mode is restored there too,
     // otherwise the client keeps the "seated" state and cannot move though the server can.
     UFUNCTION(Client,Reliable) void ClientResumeWalking(FRotator Facing);
     // Rebuilds the key bindings after the player changes them in Settings.
     void RefreshControls() { if (InputComponent) SetupPlayerInputComponent(InputComponent); }
+    // Ignore the use key for a moment: the click that got you out of a car must not also get you back in.
+    void HoldUse(float Seconds) { NextUse = GetWorld()->GetTimeSeconds() + Seconds; }
 private:
     UPROPERTY(ReplicatedUsing=ApplyDowned) bool bDowned = false;
     UPROPERTY(ReplicatedUsing=ApplySeated) bool bSeated = false;
@@ -85,11 +96,15 @@ private:
     UPROPERTY(ReplicatedUsing=ApplySkin) uint8 Skin = 0;
     UPROPERTY(ReplicatedUsing=ApplyHeld) bool bTorch = false;
     bool bThirdPerson = false;
+    float WalkFollowDistance = 260.f;
+    float RideFollowDistance = 650.f;
     double BobPhase = 0;
     double SwingStart = -100, SwingLength = .7, NextSwing = 0;
     FTimerHandle StrikeTimer;
 
     void TogglePerspective();
+    void ZoomFollow(int32 Step);
+    void ScrollWheel(int32 Step);
     void FlipLook();
     void OpenMenu();
     void Axis(const struct FInputActionValue& Value, int32 Direction);
@@ -97,7 +112,7 @@ private:
     void Stoop(bool Down);
     void Choose(int32 Slot);
     void Cycle(int32 Step);
-    void CycleSkin();
+    void OpenCharacterMenu();
     UFUNCTION() void ApplySkin();
     UFUNCTION() void ApplyHeld();
     void RefreshHeld();
@@ -133,6 +148,7 @@ public:
     virtual void BeginPlay() override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
     void Use(AWalker* Walker);
+    virtual void Tick(float Delta) override;
 private:
     UPROPERTY() TObjectPtr<UStaticMesh> Cube;
     UPROPERTY() TObjectPtr<UMaterialInterface> Surface;
@@ -141,6 +157,28 @@ private:
     UPROPERTY() TArray<TObjectPtr<class UPointLightComponent>> Lights;
     UPROPERTY(ReplicatedUsing=ApplyState) bool Open = false;
     UPROPERTY(ReplicatedUsing=ApplyState) bool Lit = true;
+    // Blender house: one bit per garage door, set when it is rolled up out of the opening.
+    UPROPERTY(ReplicatedUsing=ApplyState) uint8 GarageOpen = 0;
+    UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> Garage;
+    TArray<FVector> GarageAt;
+    // Each door is GarageSections panels (Garage holds them door by door). Panels ride a track: straight up,
+    // round a bend, then flat under the ceiling. All of this is in actor space, in centimetres.
+    static constexpr int32 GarageSections = 4;
+    // Blender house doors (front, pantry, basement, bathroom, garage to basement): one bit each, set when open.
+    UPROPERTY(ReplicatedUsing=ApplyState) uint16 LeafOpen = 0;
+    UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> Leaves;
+    TArray<FVector> LeafSlide;     // a sliding leaf's travel in actor space (zero for a hinged door)
+    TArray<FVector> LeafHinge;     // hinge edge in actor space, centimetres
+    TArray<FVector> LeafAt;        // centre, for aiming
+    TArray<float> LeafT;           // 0 closed .. 1 open
+    void PoseLeaf(int32 I);
+    TArray<FVector> GarageIn;     // per door: horizontal direction into the garage
+    TArray<FVector> GarageAxis;    // per door: axis that tips a panel's top toward GarageIn
+    TArray<double> GarageTop;      // per door: height of the door head
+    TArray<FVector> PanelAt;       // per panel: centre when closed
+    TArray<float> GarageT;         // per door: 0 closed .. 1 open, moves toward the replicated state
+    void PoseGarage(int32 I);
     UFUNCTION() void ApplyState();
     void Build();
+    bool BuildFromBlender();
 };

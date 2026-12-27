@@ -84,6 +84,7 @@ public:
     // In multiplayer the driver stays in their own player and only sends steering and pedals;
     // the server alone runs the car, so every screen shows the same car.
     bool IsDriver(const AWalker* Walker) const { return Driver == Walker; }
+    void ApplyDriverOutfitPreference();
     bool IsPassenger(const AWalker* Walker) const { return Passenger == Walker; }
     FVector ChasePivot() const { return ChaseCenter + FVector(0,0,BoomRest); }
     double ChaseYaw() const { return FollowYaw; }
@@ -107,7 +108,9 @@ private:
     UPROPERTY(ReplicatedUsing=ApplyLamps) bool bLamps = false;
     float Gas = 0, Brake = 0, Steer = 0, SteerNow = 0;
     bool bHand = false;
+    bool bParkedDamped = false;
     bool bSeatView = false; // requested view survives a rollover
+    float FollowDistance = 650.f;
     bool bRolloverView = false;
     void ApplyCameraMode();
     double BoardedAt = -10;      // server time of the last entry, so a click cannot also leave
@@ -128,6 +131,7 @@ private:
     UFUNCTION(Server,Reliable) void ServerHome();
     UFUNCTION(Server,Reliable) void ServerRight();
     void ToggleView();
+    void ZoomFollow(int32 Step);
     void OpenMenu();
 
     void Axis(const struct FInputActionValue& Value, int32 Direction);
@@ -136,6 +140,9 @@ private:
     void Leave();
     UFUNCTION() void ApplyLamps();
     UFUNCTION(Server,Reliable) void ServerLeave();
+    // Diagnostic: names what the car body strikes (upright surfaces only) in the game log.
+    UFUNCTION() void LogHit(UPrimitiveComponent* Comp,AActor* Other,UPrimitiveComponent* OtherComp,FVector Impulse,const FHitResult& Hit);
+    double LastHitLog = 0;
     UFUNCTION(Server,Reliable) void ServerLamps(bool On);
 };
 

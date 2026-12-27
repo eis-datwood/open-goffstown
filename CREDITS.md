@@ -17,3 +17,5 @@ Map data: Town of Goffstown GIS and NH GIS layers. House appearance references a
 ## Vehicles
 
 The silver Q5 body and wheel are original project meshes. Dimensions come from the [2019 US Audi Q5 brochure](https://www.auto-brochures.com/makes/Audi/Q5/Audi_US%20Q5_2019.pdf#page=10). Audi and the four rings are trademarks of Audi AG. The vehicle uses the SportsCar skeleton, animation and physics assets from Epic Games' Unreal Engine Vehicle template.
+
+- Peels skin texture: photographic detail from the Quixel Megascans "Banana" scan (Fab, Standard License), baked into the Peels character textures. The source files stay in the git-ignored assets-private/ folder; only the baked result ships in the game.

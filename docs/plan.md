@@ -2,6 +2,31 @@
 
 ## First playable milestone
 
+Page Up and mouse wheel up move the third-person follow camera closer. Page Down and mouse wheel down move it farther away. The walking arm is bounded to 1.8–4.6 m and the vehicle arm to 4.5–9.5 m. Keep the vehicle zoom separate from the seat and forced rollover views. First-person walking retains scroll-wheel inventory selection.
+
+### Playable characters and skins
+
+Peels is a walking banana with asymmetric peel curls. He uses the shared Workshop rig, in-place clips and seated poses. Verify stem clearance in each vehicle and refine the fruit surface and clothing in the art pass.
+
+Character opens from the main menu, pause menu or K. Selecting a portrait shows the full-body preview, equips the outfit and saves its stable ID in the local preferences file. Apply the choice on spawn, reconnect and while seated. Vehicles keep the walker attached even if the current outfit has no seated model. Unlocks and acquisition are still planned.
+
+The Character screen uses a teal studio backdrop. Escape dismisses the menu and discards unapplied settings. During key rebinding, Escape cancels the pending binding first. The art target is original, polished stylized characters with distinct silhouettes, expressive faces, authored garment detail and secondary cloth motion where it suits the outfit.
+
+Keep the seated mesh offset separate from the eye anchor. The Q5 and buggy need different vertical and fore-aft offsets. Check the roof, door, outer cage and steering wheel from an outside view as well as the driving view.
+
+Workshop is available as a preview in the existing outfit cycle. It plays its retargeted idle, walk, jog, fall and attack sequences directly. Build a Workshop locomotion graph with directional blending and its own foot IK before treating the preview as production-ready.
+
+Workshop has authored crouch idle, crouch walk and seated clips. Run `tools/test-rollover.ps1 -Workshop` to check pose selection and camera recovery. Review fit against the Q5 and the buggy in both views, including when a remote player is in the seat.
+
+Keep Workshop's retargeted clips in place. CharacterMovement moves the collision capsule. Strip animation tracks from the FBX armature parent and the motion root because Unreal's root lock alone only covers the top joint. Run the packaged development client with `-WorkshopPreview -WorkshopRunCheck` to sample root and pelvis offsets during the jog.
+
+Workshop has a fitted work jacket, modeled pockets, trim and articulated fingers. Its skeletal preview imports at 179.93 cm through `blender/scripts/import_workshop.py`. Bake centimeters into the FBX bone coordinates before retargeting and capture an animated frame in Unreal. Checking asset bounds alone missed a collapsed animated pose.
+
+- [ ] Build three original, stylized adult base models in Blender with different silhouettes. Share a deform skeleton and material slot names so bodies can reuse animation and compatible cosmetics. Save the Blender source, generator and skeletal FBX exports. Use MCP for live review when available.
+- [ ] Import the bases into Unreal and retarget the existing mannequin animation set. Verify idle, walking, running, crouching, jumping, landing, punches and tool swings. Check ragdoll recovery, held-item alignment and seated driver and passenger poses. Add clips or adjust poses where the existing assets leave gaps.
+- [ ] Replace the mannequin outfit cycle with a character picker and cosmetic inventory. Give base models and skins stable IDs. Keep gameplay collision and movement consistent across body choices. Persist the equipped look and have the server validate ownership and replicate the equipped IDs. Start with a free outfit for each body and one earnable outfit to verify acquisition and equipping.
+- [ ] Check solo play, a listen host and a joined client. Verify that cosmetics survive reconnects, unowned items cannot be equipped, and a missing cosmetic falls back to the starter outfit.
+
 Regenerate utility pole materials with the AuroraMaterial commandlet and `-PolesOnly` after importing the five texture sets. Packaging checks the pole shaders and cooked textures.
 
 A player can walk the full length of Alene Lane in Goffstown, NH, recognize the houses and road grades, then join another player on the same street. Start with the road, its connecting junctions, all directly facing lots and enough surrounding terrain to frame the view. Confirm the boundary on the town map before cutting tiles.

@@ -1,4 +1,7 @@
 #include "GoffMenu.h"
+#include "Engine/StaticMeshActor.h"
+#include "Components/StaticMeshComponent.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "GoffNet.h"
 #include "GoffSettings.h"
 #include "GoffLan.h"
@@ -55,12 +58,44 @@ private:
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
 #include "Widgets/SBoxPanel.h"
+#include "Widgets/SOverlay.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/Text/STextBlock.h"
+#include "Widgets/Images/SImage.h"
+#include "Widgets/Layout/SUniformGridPanel.h"
+#include "Animation/SkeletalMeshActor.h"
+#include "Engine/SceneCapture2D.h"
+#include "Engine/TextureRenderTarget2D.h"
+#include "Engine/Texture2D.h"
+#include "Components/SceneCaptureComponent2D.h"
+
+class SGoffMenuSurface : public SCompoundWidget
+{
+public:
+    SLATE_BEGIN_ARGS(SGoffMenuSurface) {}
+        SLATE_DEFAULT_SLOT(FArguments, Content)
+        SLATE_EVENT(FSimpleDelegate, OnDismiss)
+    SLATE_END_ARGS()
+
+    void Construct(const FArguments& Args)
+    {
+        Dismiss = Args._OnDismiss;
+        ChildSlot[Args._Content.Widget];
+    }
+    virtual bool SupportsKeyboardFocus() const override { return true; }
+    virtual FReply OnKeyDown(const FGeometry&, const FKeyEvent& Event) override
+    {
+        if (Event.GetKey() != EKeys::Escape) return FReply::Unhandled();
+        if (!Event.IsRepeat()) Dismiss.ExecuteIfBound();
+        return FReply::Handled();
+    }
+private:
+    FSimpleDelegate Dismiss;
+};
 
 static const TCHAR* TownMap = TEXT("/Game/OpenGoffstown/LocalGIS/AleneTown");
 
@@ -89,13 +124,45 @@ void UGoffGameInstance::Init()
     }
 }
 
-void UGoffGameInstance::ShowMenu(bool bPause)
+void UGoffGameInstance::ShowMenu(bool bPause,bool bOpenCharacter)
 {
     bCredits = false;
     bGraphics = false;
     bSettings = false;
     bKeys = false;
+    bCharacter = bOpenCharacter;
     GoffSettings::Load();
+    OutfitPreview = AWalker::PreferredOutfit();
+#if !UE_BUILD_SHIPPING
+    if (FParse::Param(FCommandLine::Get(),TEXT("CharacterPreviewCheck")))
+    {
+        bGraphics = FParse::Param(FCommandLine::Get(),TEXT("GraphicsEscapeCheck"));
+        bCharacter = !bGraphics;
+        FString TestFile;
+        if (FParse::Value(FCommandLine::Get(),TEXT("GoffPreferences="),TestFile) && !FPaths::IsRelative(TestFile)
+            && (FParse::Param(FCommandLine::Get(),TEXT("EquipWorkshop")) || FParse::Param(FCommandLine::Get(),TEXT("EquipPeels"))))
+        {
+            OutfitPreview = AWalker::OutfitIndex(FParse::Param(FCommandLine::Get(),TEXT("EquipPeels")) ? TEXT("peels") : TEXT("workshop"));
+            EquipOutfit();
+        }
+        if (auto* PC = LocalPC())
+        {
+            FTimerHandle Capture;
+            GetWorld()->GetTimerManager().SetTimer(Capture,FTimerDelegate::CreateWeakLambda(PC,[PC]{ PC->ConsoleCommand(TEXT("Shot ShowUI")); }),3.f,false);
+            if (FParse::Param(FCommandLine::Get(),TEXT("VerifyEscape")))
+            {
+                FTimerHandle Escape;
+                GetWorld()->GetTimerManager().SetTimer(Escape,FTimerDelegate::CreateWeakLambda(this,[this]
+                {
+                    FSlateApplication::Get().ProcessKeyDownEvent(FKeyEvent(EKeys::Escape,FModifierKeysState(),0,false,0,0));
+                    UE_LOG(LogTemp,Display,TEXT("%s Escape %s"),bGraphics ? TEXT("Graphics") : TEXT("Character"),
+                        IsMenuOpen() ? TEXT("FAIL") : TEXT("PASS"));
+                }),4.f,false);
+            }
+        }
+        UE_LOG(LogTemp,Display,TEXT("Character preference: %s"),*GoffSettings::OutfitId);
+    }
+#endif
     Rebuild(bPause);
 }
 
@@ -107,6 +174,7 @@ void UGoffGameInstance::HideMenu()
     GoffLan::StopListening();
     if (Menu.IsValid() && GetGameViewportClient()) GetGameViewportClient()->RemoveViewportWidgetContent(Menu.ToSharedRef());
     Menu.Reset();
+    ClearOutfitImages();
     if (APlayerController* PC = LocalPC())
     {
         PC->SetInputMode(FInputModeGameOnly());
@@ -173,7 +241,11 @@ void UGoffGameInstance::Rebuild(bool bPause)
     Box->AddSlot().AutoHeight().Padding(0,0,0,4).HAlign(HAlign_Center)[ Label(TEXT("OPEN GOFFSTOWN"),34) ];
     Box->AddSlot().AutoHeight().Padding(0,0,0,18).HAlign(HAlign_Center)
         [ SNew(STextBlock).Text(FText::FromString(FString::Printf(TEXT("version %s"),*GoffVersion()))) ];
-    if (bGraphics)
+    if (bCharacter)
+    {
+        Box->AddSlot().AutoHeight()[ CharacterPanel(bPause) ];
+    }
+    else if (bGraphics)
     {
         using namespace GoffSettings;
         // Keep edits local until Apply. Back discards the pending values.
@@ -303,14 +375,25 @@ void UGoffGameInstance::Rebuild(bool bPause)
                 .OnTextChanged_Lambda([this](const FText& T){ Address = T.ToString(); }) ];
         Box->AddSlot().AutoHeight().Padding(0,3)[ Button(TEXT("Join"),[this]{ Join(); }) ];
         Box->AddSlot().AutoHeight().Padding(0,10,0,3)[ Button(TEXT("Settings"),[this,bPause]{ bSettings = true; Rebuild(bPause); }) ];
+        Box->AddSlot().AutoHeight().Padding(0,3)[ Button(TEXT("Character"),[this,bPause]{
+            OutfitPreview = AWalker::PreferredOutfit();
+            bCharacter = true;
+            Rebuild(bPause);
+        }) ];
         Box->AddSlot().AutoHeight().Padding(0,3)[ Button(TEXT("Credits"),[this,bPause]{ bCredits = true; Rebuild(bPause); }) ];
         if (bPause) Box->AddSlot().AutoHeight().Padding(0,3)[ Button(TEXT("Leave to main menu"),[this]{ Leave(); }) ];
         Box->AddSlot().AutoHeight().Padding(0,3)[ Button(TEXT("Quit"),[]{ FPlatformMisc::RequestExit(false); }) ];
     }
 
-    Menu = SNew(SBox).HAlign(HAlign_Center).VAlign(VAlign_Center)
-        [ SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).Padding(24).BorderBackgroundColor(FLinearColor(.012f,.02f,.031f,.96f))
-            [ SNew(SBox).WidthOverride(bGraphics ? 700 : 470)[ Box ] ] ];
+    auto Surface = SNew(SOverlay);
+    if (bCharacter)
+        Surface->AddSlot()
+        [ SNew(SImage).Image(FCoreStyle::Get().GetBrush("WhiteBrush")).ColorAndOpacity(FLinearColor(.008f,.025f,.041f,.96f)) ];
+    Surface->AddSlot().HAlign(HAlign_Center).VAlign(VAlign_Center)
+    [ SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).Padding(24)
+        .BorderBackgroundColor(bCharacter ? FLinearColor(.018f,.047f,.072f,1.f) : FLinearColor(.012f,.02f,.031f,.96f))
+        [ SNew(SBox).WidthOverride(bCharacter ? 800 : bGraphics ? 700 : 470)[ Box ] ] ];
+    Menu = SNew(SGoffMenuSurface).OnDismiss(FSimpleDelegate::CreateUObject(this,&UGoffGameInstance::HideMenu))[Surface];
     GetGameViewportClient()->AddViewportWidgetContent(Menu.ToSharedRef(),100);
     FTSTicker::GetCoreTicker().RemoveTicker(LanTick);
     LanTick.Reset();
@@ -322,7 +405,312 @@ void UGoffGameInstance::Rebuild(bool bPause)
     }
     if (APlayerController* PC = LocalPC())
     {
-        PC->SetInputMode(FInputModeUIOnly());
+        FInputModeUIOnly Input;
+        Input.SetWidgetToFocus(Menu);
+        PC->SetInputMode(Input);
         PC->bShowMouseCursor = true;
     }
+}
+
+void UGoffGameInstance::ClearOutfitImages()
+{
+    LiveClear();
+    OutfitBrushes.Reset();
+    OutfitTargets.Reset();
+    OutfitComposites.Reset();
+}
+
+void UGoffGameInstance::EquipOutfit()
+{
+    GoffSettings::OutfitId = AWalker::OutfitId(OutfitPreview);
+    GoffSettings::Save();
+    if (auto* PC = LocalPC())
+    {
+        if (auto* Walker = Cast<AWalker>(PC->GetPawn())) Walker->ApplyPreferredOutfit();
+        else if (auto* Car = Cast<AGoffCar>(PC->GetPawn())) Car->ApplyDriverOutfitPreference();
+    }
+}
+
+const FSlateBrush* UGoffGameInstance::OutfitImage(int32 Outfit,bool bPortrait)
+{
+    const int32 Index = Outfit * 2 + int32(bPortrait);
+    if (OutfitBrushes.IsEmpty())
+    {
+        OutfitBrushes.SetNum(AWalker::OutfitCount()*2);
+        OutfitTargets.SetNum(OutfitBrushes.Num());
+        OutfitComposites.SetNum(OutfitBrushes.Num());
+    }
+    if (OutfitBrushes[Index]) return OutfitBrushes[Index].Get();
+    UWorld* World = GetWorld();
+    if (!World || !FApp::CanEverRender()) return FCoreStyle::Get().GetBrush("NoBrush");
+
+    const FVector Origin = FVector(0,0,20000);
+    auto* Model = World->SpawnActor<ASkeletalMeshActor>(Origin,FRotator::ZeroRotator);
+    auto* Camera = World->SpawnActor<ASceneCapture2D>();
+    if (!Model || !Camera || !AWalker::SetupOutfitPreview(Model->GetSkeletalMeshComponent(),Outfit))
+    {
+        if (Model) Model->Destroy();
+        if (Camera) Camera->Destroy();
+        return FCoreStyle::Get().GetBrush("NoBrush");
+    }
+    Model->SetActorEnableCollision(false);
+    auto* Mesh = Model->GetSkeletalMeshComponent();
+    Mesh->SetVisibleInSceneCaptureOnly(true);
+    Mesh->UpdateBounds();
+    const FBoxSphereBounds Bounds = Mesh->Bounds;
+    const FVector Target = Bounds.Origin + FVector(0,0,bPortrait ? Bounds.BoxExtent.Z*.83 : 0);
+    const FVector Position = Target + (bPortrait ? FVector(87,-14,4) : FVector(285,-62,12));
+    Camera->SetActorLocationAndRotation(Position,(Target-Position).Rotation());
+    auto* Capture = Camera->GetCaptureComponent2D();
+    Capture->bCaptureEveryFrame = false;
+    Capture->bCaptureOnMovement = false;
+    Capture->PrimitiveRenderMode = ESceneCapturePrimitiveRenderMode::PRM_UseShowOnlyList;
+    Capture->ShowOnlyActorComponents(Model);
+    Capture->CaptureSource = ESceneCaptureSource::SCS_SceneColorHDR;
+    Capture->ShowFlags.SetLighting(false);
+    Capture->ShowFlags.SetAtmosphere(false);
+    Capture->ShowFlags.SetFog(false);
+    Capture->ShowFlags.SetPostProcessing(false);
+    Capture->FOVAngle = bPortrait ? 31.f : 37.f;
+    auto* TargetTexture = NewObject<UTextureRenderTarget2D>(this);
+    TargetTexture->ClearColor = FLinearColor(.02f,.04f,.06f,1.f);
+    TargetTexture->InitCustomFormat(bPortrait ? 192 : 480,bPortrait ? 192 : 600,PF_FloatRGBA,true);
+    TargetTexture->UpdateResourceImmediate(true);
+    OutfitTargets[Index] = TargetTexture;
+    Capture->TextureTarget = TargetTexture;
+    auto Brush = MakeShared<FSlateBrush>();
+    Brush->DrawAs = ESlateBrushDrawType::Image;
+    OutfitBrushes[Index] = Brush;
+    FTimerHandle RenderTimer;
+    World->GetTimerManager().SetTimer(RenderTimer,FTimerDelegate::CreateWeakLambda(Camera,[this,Camera,Model,Index,Brush,TargetTexture]
+    {
+        if (OutfitBrushes.IsValidIndex(Index) && OutfitBrushes[Index].Get() == &Brush.Get())
+        {
+            Camera->GetCaptureComponent2D()->CaptureScene();
+            TArray<FFloat16Color> Pixels;
+            if (TargetTexture->GameThread_GetRenderTargetResource()->ReadFloat16Pixels(Pixels))
+            {
+                const int32 Width = TargetTexture->SizeX, Height = TargetTexture->SizeY;
+                TArray<FColor> Composite;
+                Composite.SetNumUninitialized(Pixels.Num());
+                for (int32 I=0; I<Pixels.Num(); ++I)
+                {
+                    const float X = (I % Width + .5f)/Width - .5f;
+                    const float Y = (I / Width + .5f)/Height - .50f;
+                    const float Glow = FMath::Clamp(1.f - 2.8f*(X*X + Y*Y),0.f,1.f);
+                    const FLinearColor Background = FMath::Lerp(
+                        FLinearColor(.009f,.028f,.054f),FLinearColor(.055f,.20f,.26f),Glow);
+                    const FLinearColor Scene(Pixels[I]);
+                    // SceneColorHDR carries inverse opacity and premultiplied scene color.
+                    Composite[I] = (FLinearColor(Scene.R,Scene.G,Scene.B,0)
+                        + Background*FMath::Clamp(Scene.A,0.f,1.f)).ToFColorSRGB();
+                    Composite[I].A = 255;
+                }
+                auto* Image = UTexture2D::CreateTransient(Width,Height,PF_B8G8R8A8,NAME_None,
+                    TConstArrayView64<uint8>(reinterpret_cast<const uint8*>(Composite.GetData()),int64(Composite.Num())*sizeof(FColor)));
+                if (Image)
+                {
+                    Image->UpdateResource();
+                    OutfitComposites[Index] = Image;
+                    Brush->SetResourceObject(Image);
+                    if (Menu.IsValid()) Menu->Invalidate(EInvalidateWidgetReason::Paint);
+                }
+            }
+        }
+        Model->Destroy();
+        Camera->Destroy();
+    }),.25f,false);
+    return &Brush.Get();
+}
+
+
+void UGoffGameInstance::LiveClear()
+{
+    FTSTicker::GetCoreTicker().RemoveTicker(LiveTick);
+    LiveTick.Reset();
+    if (auto* Model = LiveModel.Get()) Model->Destroy();
+    if (auto* Camera = LiveCamera.Get()) Camera->Destroy();
+    if (auto* Back = LiveBack.Get()) Back->Destroy();
+    LiveBack.Reset(); LiveModel.Reset(); LiveCamera.Reset();
+    LiveTarget = nullptr; LiveImage = nullptr; LiveBrush.Reset(); LiveOutfit = -1;
+}
+
+void UGoffGameInstance::LiveRender()
+{
+    auto* Model = LiveModel.Get();
+    auto* Camera = LiveCamera.Get();
+    if (!Model || !Camera) return;
+    auto* Mesh = Model->GetSkeletalMeshComponent();
+    Mesh->SetRelativeRotation(FRotator(0,LiveBaseYaw + LiveYaw,0));
+    Mesh->UpdateBounds();
+    const FVector Target = Mesh->Bounds.Origin;
+    const FVector Position = Target + FVector(LiveDistance,-LiveDistance*.22f,12);
+    Camera->SetActorLocationAndRotation(Position,(Target-Position).Rotation());
+    Camera->GetCaptureComponent2D()->CaptureScene();
+}
+
+void UGoffGameInstance::LiveTurn(float Degrees) { LiveYaw = FMath::Fmod(LiveYaw + Degrees,360.f); LiveRender(); }
+void UGoffGameInstance::LiveZoom(float Wheel) { LiveDistance = FMath::Clamp(LiveDistance - Wheel*18.f,150.f,420.f); LiveRender(); }
+
+const FSlateBrush* UGoffGameInstance::LivePreview(int32 Outfit)
+{
+    if (LiveOutfit == Outfit && LiveBrush.IsValid()) return LiveBrush.Get();
+    LiveClear();
+    UWorld* World = GetWorld();
+    if (!World || !FApp::CanEverRender()) return FCoreStyle::Get().GetBrush("NoBrush");
+    auto* Model = World->SpawnActor<ASkeletalMeshActor>(FVector(0,0,20000),FRotator::ZeroRotator);
+    auto* Camera = World->SpawnActor<ASceneCapture2D>();
+    if (!Model || !Camera || !AWalker::SetupOutfitPreview(Model->GetSkeletalMeshComponent(),Outfit))
+    {
+        if (Model) Model->Destroy();
+        if (Camera) Camera->Destroy();
+        return FCoreStyle::Get().GetBrush("NoBrush");
+    }
+    Model->SetActorEnableCollision(false);
+    Model->GetSkeletalMeshComponent()->SetVisibleInSceneCaptureOnly(true);
+    auto* Capture = Camera->GetCaptureComponent2D();
+    Capture->bCaptureEveryFrame = false;
+    Capture->bCaptureOnMovement = false;
+    Capture->bAlwaysPersistRenderingState = true;
+    Capture->PrimitiveRenderMode = ESceneCapturePrimitiveRenderMode::PRM_UseShowOnlyList;
+    Capture->ShowOnlyActorComponents(Model);
+    Capture->CaptureSource = ESceneCaptureSource::SCS_FinalColorLDR;
+    Capture->ShowFlags.SetAtmosphere(false);
+    Capture->ShowFlags.SetFog(false);
+    Capture->ShowFlags.SetAntiAliasing(true);
+    Capture->ShowFlags.SetLighting(false);
+    Capture->FOVAngle = 37.f;
+    // Keep the exposure fixed: the capture sees an empty sky and would otherwise brighten the model.
+    Capture->PostProcessBlendWeight = 1.f;
+    Capture->PostProcessSettings.bOverride_AutoExposureMethod = true;
+    Capture->PostProcessSettings.AutoExposureMethod = EAutoExposureMethod::AEM_Manual;
+    Capture->PostProcessSettings.bOverride_AutoExposureBias = true;
+    Capture->PostProcessSettings.AutoExposureBias = LiveExposure;
+    auto& Post = Capture->PostProcessSettings;
+    Post.bOverride_BloomIntensity = true; Post.BloomIntensity = 0.f;
+    Post.bOverride_VignetteIntensity = true; Post.VignetteIntensity = 0.f;
+    Post.bOverride_FilmGrainIntensity = true; Post.FilmGrainIntensity = 0.f;
+    Post.bOverride_AmbientOcclusionIntensity = true; Post.AmbientOcclusionIntensity = 0.f;
+    Capture->ShowFlags.SetTonemapper(false);
+    // A flat panel behind the model, painted in the window's own color.
+    if (auto* Plane = LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Plane.Plane")))
+        if (auto* Base = LoadObject<UMaterialInterface>(nullptr,TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
+            if (auto* Back = World->SpawnActor<AStaticMeshActor>(FVector(0,0,20000),FRotator::ZeroRotator))
+            {
+                Back->SetMobility(EComponentMobility::Movable);
+                auto* Component = Back->GetStaticMeshComponent();
+                Component->SetStaticMesh(Plane);
+                auto* Paint = UMaterialInstanceDynamic::Create(Base,this);
+                Paint->SetVectorParameterValue(TEXT("Color"),LiveBackdrop);
+                Component->SetMaterial(0,Paint);
+                Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+                Component->SetVisibleInSceneCaptureOnly(true);
+                Back->SetActorScale3D(FVector(12,12,1));
+                Back->SetActorRotation(FRotator(-90,0,0));
+                Back->SetActorLocation(FVector(-420,0,20000+90));
+                Capture->ShowOnlyActorComponents(Back);
+                LiveBack = Back;
+            }
+    LiveTarget = NewObject<UTextureRenderTarget2D>(this);
+    LiveTarget->ClearColor = FLinearColor(.018f,.047f,.072f,1.f);
+    LiveTarget->InitCustomFormat(912,1140,PF_B8G8R8A8,true);
+    LiveTarget->bAutoGenerateMips = false;
+    LiveTarget->UpdateResourceImmediate(true);
+    Capture->TextureTarget = LiveTarget;
+    LiveBrush = MakeShared<FSlateBrush>();
+    LiveBrush->DrawAs = ESlateBrushDrawType::Image;
+    LiveBrush->SetResourceObject(LiveTarget);
+    LiveBrush->ImageSize = FVector2D(912,1140);
+    LiveBaseYaw = Model->GetSkeletalMeshComponent()->GetRelativeRotation().Yaw;
+    LiveModel = Model; LiveCamera = Camera; LiveOutfit = Outfit;
+    LiveYaw = -20.f; LiveDistance = 285.f;
+    LiveRender();
+    // Redraw on the GPU every frame, so the model stays smooth while it is turned.
+    FTSTicker::GetCoreTicker().RemoveTicker(LiveTick);
+    LiveTick = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(this,[this](float){ LiveRender(); return LiveModel.IsValid(); }),0.f);
+    return LiveBrush.Get();
+}
+
+class SOrbitView : public SImage
+{
+public:
+    DECLARE_DELEGATE_OneParam(FFloatDelegate,float)
+    SLATE_BEGIN_ARGS(SOrbitView) : _Image(nullptr) {}
+        SLATE_ATTRIBUTE(const FSlateBrush*,Image)
+        SLATE_EVENT(FFloatDelegate,OnTurn)
+        SLATE_EVENT(FFloatDelegate,OnZoom)
+    SLATE_END_ARGS()
+    void Construct(const FArguments& Args)
+    {
+        SImage::Construct(SImage::FArguments().Image(Args._Image));
+        Turn = Args._OnTurn; Zoom = Args._OnZoom;
+    }
+    virtual FReply OnMouseButtonDown(const FGeometry&,const FPointerEvent& Event) override
+    {
+        if (Event.GetEffectingButton() != EKeys::LeftMouseButton) return FReply::Unhandled();
+        return FReply::Handled().CaptureMouse(SharedThis(this));
+    }
+    virtual FReply OnMouseButtonUp(const FGeometry&,const FPointerEvent& Event) override
+    {
+        return Event.GetEffectingButton() == EKeys::LeftMouseButton ? FReply::Handled().ReleaseMouseCapture() : FReply::Unhandled();
+    }
+    virtual FReply OnMouseMove(const FGeometry&,const FPointerEvent& Event) override
+    {
+        if (!HasMouseCapture() || Event.GetCursorDelta().X == 0) return FReply::Unhandled();
+        Turn.ExecuteIfBound(Event.GetCursorDelta().X*.7f);
+        return FReply::Handled();
+    }
+    virtual FReply OnMouseWheel(const FGeometry&,const FPointerEvent& Event) override
+    {
+        Zoom.ExecuteIfBound(Event.GetWheelDelta());
+        return FReply::Handled();
+    }
+    virtual FCursorReply OnCursorQuery(const FGeometry&,const FPointerEvent&) const override
+    {
+        return FCursorReply::Cursor(EMouseCursor::GrabHand);
+    }
+private:
+    FFloatDelegate Turn, Zoom;
+};
+
+TSharedRef<SWidget> UGoffGameInstance::CharacterPanel(bool bPause)
+{
+    auto Grid = SNew(SUniformGridPanel).SlotPadding(FMargin(3));
+    for (int32 I=0; I<AWalker::OutfitCount(); ++I)
+    {
+        Grid->AddSlot(I%3,I/3)
+        [ SNew(SButton).ButtonColorAndOpacity(I == OutfitPreview ? FLinearColor(.28f,.55f,.62f) : FLinearColor(.13f,.19f,.25f))
+            .OnClicked_Lambda([this,bPause,I]{
+                OutfitPreview = I;
+                EquipOutfit();
+                Rebuild(bPause);
+                return FReply::Handled();
+            })
+            [ SNew(SVerticalBox)
+                + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+                [ SNew(SBox).WidthOverride(82).HeightOverride(82)[SNew(SImage).Image(OutfitImage(I,true))] ]
+                + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0,4)
+                [ SNew(STextBlock).Text(FText::FromString(AWalker::OutfitName(I))).Font(FCoreStyle::GetDefaultFontStyle("Regular",11)) ] ] ];
+    }
+    return SNew(SHorizontalBox)
+        + SHorizontalBox::Slot().AutoWidth().Padding(0,0,20,0)
+        [ SNew(SBox).WidthOverride(304).HeightOverride(380)[SNew(SOrbitView).Image(LivePreview(OutfitPreview))
+            .OnTurn(SOrbitView::FFloatDelegate::CreateUObject(this,&UGoffGameInstance::LiveTurn))
+            .OnZoom(SOrbitView::FFloatDelegate::CreateUObject(this,&UGoffGameInstance::LiveZoom))] ]
+        + SHorizontalBox::Slot().FillWidth(1)
+        [ SNew(SVerticalBox)
+            + SVerticalBox::Slot().AutoHeight().Padding(3,0,0,6)
+            [ SNew(STextBlock).Text(FText::FromString(TEXT("Character"))).Font(FCoreStyle::GetDefaultFontStyle("Bold",22)) ]
+            + SVerticalBox::Slot().AutoHeight()[Grid]
+            + SVerticalBox::Slot().AutoHeight().Padding(3,8)
+            [ SNew(STextBlock).Text_Lambda([this]{
+                return FText::FromString(FString::Printf(TEXT("Equipped: %s"),AWalker::OutfitName(AWalker::PreferredOutfit())));
+            }) ]
+            + SVerticalBox::Slot().AutoHeight().Padding(3,6)
+            [ SNew(SButton).Text(FText::FromString(TEXT("Back"))).OnClicked_Lambda([this,bPause]{
+                bCharacter = false;
+                Rebuild(bPause);
+                ClearOutfitImages();
+                return FReply::Handled();
+            }) ] ];
 }

@@ -12,6 +12,7 @@
 #include "GoffCar.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
+#include "Animation/AnimSingleNodeInstance.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SpotLightComponent.h"
 #include "Engine/SkeletalMesh.h"
@@ -138,11 +139,19 @@ void AExplorationMode::StartPlay()
         };
         for (const FPost& Post : Posts)
         {
-            FHitResult Ground;
-            const FVector Top(Post.X,Post.Y,12000);
+            // Find the ground itself: step past anything else above it (tree crowns, roofs).
             double Z = 3300;
-            if (GetWorld()->LineTraceSingleByChannel(Ground,Top,Top-FVector(0,0,20000),ECC_WorldStatic))
-                Z = Ground.ImpactPoint.Z;
+            FCollisionQueryParams Query(TEXT("MailboxGround"),false);
+            const FVector Top(Post.X,Post.Y,12000);
+            for (int32 Try=0;Try<12;++Try)
+            {
+                FHitResult Ground;
+                if (!GetWorld()->LineTraceSingleByChannel(Ground,Top,Top-FVector(0,0,20000),ECC_WorldStatic,Query)) break;
+                const AActor* Hit = Ground.GetActor();
+                if (Hit && (Hit->GetClass()->GetName().Contains(TEXT("Landscape")) || Hit->ActorHasTag(TEXT("GroundPatch62"))))
+                { Z = Ground.ImpactPoint.Z; break; }
+                if (Ground.GetComponent()) Query.AddIgnoredComponent(Ground.GetComponent()); else break;
+            }
             if (auto* Box = GetWorld()->SpawnActor<AMailbox>(FVector(Post.X,Post.Y,Z),FRotator(0,Post.Yaw,0)))
                 Box->SetNumber(Post.Number);
         }
@@ -166,7 +175,45 @@ namespace
          TEXT("/Game/Characters/Mannequins/Materials/Quinn/MI_Quinn_01.MI_Quinn_01")},
         {TEXT("/Game/Characters/Mannequins/Meshes/SKM_Quinn_Simple.SKM_Quinn_Simple"),
          TEXT("/Game/Characters/Mannequins/Materials/Quinn/MI_Quinn_02.MI_Quinn_02")},
+        {TEXT("/Game/OpenGoffstown/Characters/Workshop/Player_Workshop.Player_Workshop"), nullptr},
+        {TEXT("/Game/OpenGoffstown/Characters/Peels/Player_Peels.Player_Peels"), nullptr},
     };
+    constexpr uint8 WorkshopSkin = 4, PeelsSkin = 5;
+    bool UsesWorkshopRig(int32 Outfit) { return Outfit == WorkshopSkin || Outfit == PeelsSkin; }
+    constexpr const TCHAR* OutfitNames[] = {TEXT("Manny Classic"),TEXT("Manny Field"),TEXT("Quinn Classic"),TEXT("Quinn Field"),TEXT("Workshop"),TEXT("Peels")};
+    constexpr const TCHAR* OutfitIds[] = {TEXT("manny-classic"),TEXT("manny-field"),TEXT("quinn-classic"),TEXT("quinn-field"),TEXT("workshop"),TEXT("peels")};
+    static_assert(UE_ARRAY_COUNT(Skins) == UE_ARRAY_COUNT(OutfitNames) && UE_ARRAY_COUNT(Skins) == UE_ARRAY_COUNT(OutfitIds));
+    constexpr auto MannequinAnim = TEXT("/Game/Characters/Mannequins/Anims/Unarmed/ABP_Unarmed.ABP_Unarmed_C");
+
+    UAnimSequenceBase* WorkshopMotion(const TCHAR* Clip)
+    {
+        return LoadObject<UAnimSequenceBase>(nullptr,*FString::Printf(
+            TEXT("/Game/OpenGoffstown/Characters/Workshop/Motions/%s.%s"),Clip,Clip));
+    }
+
+    void PlayWorkshopClip(USkeletalMeshComponent* Mesh,UAnimSequenceBase* Clip,bool bLoop)
+    {
+        // PlayAnimation only initializes its graph when AnimationMode changes.
+        if (!Mesh->GetSingleNodeInstance())
+            Mesh->SetAnimationMode(EAnimationMode::AnimationCustomMode);
+        Mesh->PlayAnimation(Clip,bLoop);
+    }
+
+    float WorkshopYaw(const USkeletalMesh* Mesh)
+    {
+        const FReferenceSkeleton& Ref = Mesh->GetRefSkeleton();
+        const int32 Toe = Ref.FindBoneIndex(TEXT("ball_l"));
+        const int32 Foot = Ref.FindBoneIndex(TEXT("foot_l"));
+        if (Toe == INDEX_NONE || Foot == INDEX_NONE) return 0.f;
+        auto Position = [&Ref](int32 Bone)
+        {
+            FTransform Pose = Ref.GetRefBonePose()[Bone];
+            while ((Bone = Ref.GetParentIndex(Bone)) != INDEX_NONE)
+                Pose *= Ref.GetRefBonePose()[Bone];
+            return Pose.GetLocation();
+        };
+        return -(Position(Toe) - Position(Foot)).Rotation().Yaw;
+    }
 
     // Sounds are synthesized so the game needs no audio files yet. Replace with
     // recorded cues per material when sound design starts.
@@ -353,12 +400,54 @@ void AWalker::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeP
 void AWalker::BeginPlay()
 {
     Super::BeginPlay();
-    if (IsLocallyControlled()) { GoffSettings::Load(); ApplyRunSetting(); }
+    if (IsLocallyControlled())
+    {
+        GoffSettings::Load(); ApplyRunSetting();
+        // The default near plane (10 cm) clips walls when the eye is close to them; the house walls are 20 cm thick.
+        if (IConsoleVariable* Near = IConsoleManager::Get().FindConsoleVariable(TEXT("r.SetNearClipPlane"))) Near->Set(2.f);
+    }
     // First thing a player sees in a built game is the main menu (not in the editor).
     if (IsLocallyControlled() && GetNetMode() != NM_DedicatedServer && !GetWorld()->IsPlayInEditor())
         if (auto* GI = Cast<UGoffGameInstance>(GetGameInstance()); GI && !GI->bStarted)
             GI->ShowMenu(false);
     Inventory->Changed.AddUObject(this,&AWalker::ApplyHeld);
+    if (IsLocallyControlled()) ApplyPreferredOutfit();
+#if !UE_BUILD_SHIPPING
+    if (IsLocallyControlled() && HasAuthority() && FParse::Param(FCommandLine::Get(),TEXT("WorkshopSeatCheck")))
+        Skin = WorkshopSkin;
+    if (IsLocallyControlled() && HasAuthority() && FParse::Param(FCommandLine::Get(),TEXT("WorkshopPreview")))
+    {
+        Skin = WorkshopSkin;
+        if (!bThirdPerson) TogglePerspective();
+        FTimerHandle CaptureTimer;
+        GetWorldTimerManager().SetTimer(CaptureTimer,FTimerDelegate::CreateWeakLambda(this,[this]
+        {
+            if (FParse::Param(FCommandLine::Get(),TEXT("WorkshopRunCheck")))
+            {
+                auto* Run = WorkshopMotion(TEXT("Workshop_MF_Unarmed_Jog_Fwd"));
+                if (!Run) return;
+                GetMesh()->PlayAnimation(Run,true);
+                SwingStart = GetWorld()->GetTimeSeconds();
+                SwingLength = Run->GetPlayLength() + 1.f;
+                FTimerHandle RunTimer;
+                GetWorldTimerManager().SetTimer(RunTimer,FTimerDelegate::CreateWeakLambda(this,[this]
+                {
+                    const float RootDrift = FVector::Distance(
+                        GetMesh()->GetSocketLocation(TEXT("root")),GetMesh()->GetComponentLocation());
+                    const float PelvisOffset = FVector::Distance(
+                        GetMesh()->GetSocketLocation(TEXT("pelvis")),GetActorLocation());
+                    UE_LOG(LogTemp,Display,TEXT("Workshop run %s: visual root drift %.2f cm, pelvis offset %.2f cm"),
+                        RootDrift < 5.f && PelvisOffset < 45.f ? TEXT("PASS") : TEXT("FAIL"),RootDrift,PelvisOffset);
+                    if (auto* PC = Cast<APlayerController>(Controller)) PC->ConsoleCommand(TEXT("Shot"));
+                }),Run->GetPlayLength()*.8f,false);
+                return;
+            }
+            UE_LOG(LogTemp,Display,TEXT("Workshop bounds %s extent %s at %s"),
+                *GetMesh()->Bounds.Origin.ToString(),*GetMesh()->Bounds.BoxExtent.ToString(),*GetActorLocation().ToString());
+            if (auto* PC = Cast<APlayerController>(Controller)) PC->ConsoleCommand(TEXT("Shot"));
+        }),3.f,false);
+    }
+#endif
     ApplySkin();
     RefreshHeld();
     ApplyView();
@@ -367,14 +456,84 @@ void AWalker::BeginPlay()
 void AWalker::ApplySkin()
 {
     const FSkin& Choice = Skins[Skin % UE_ARRAY_COUNT(Skins)];
-    if (auto* Body = LoadObject<USkeletalMesh>(nullptr,Choice.Mesh))
-        GetMesh()->SetSkeletalMesh(Body);
-    if (auto* Paint = LoadObject<UMaterialInterface>(nullptr,Choice.Paint))
+    const bool bWorkshop = UsesWorkshopRig(Skin);
+    auto* Body = LoadObject<USkeletalMesh>(nullptr,Choice.Mesh);
+    auto* AnimClass = bWorkshop ? nullptr : LoadClass<UAnimInstance>(nullptr,MannequinAnim);
+    auto* Idle = bWorkshop ? WorkshopMotion(TEXT("Workshop_MM_Idle")) : nullptr;
+    if (!Body || (bWorkshop ? !Idle : !AnimClass))
+    {
+        UE_LOG(LogTemp,Warning,TEXT("Could not apply character outfit %u"),Skin);
+        return;
+    }
+    GetMesh()->SetAnimInstanceClass(nullptr);
+    GetMesh()->EmptyOverrideMaterials();
+    GetMesh()->SetSkeletalMesh(Body);
+    // The mannequin Control Rig expects a different hierarchy. Evaluate the
+    // retargeted sequences directly until Workshop has a native locomotion graph.
+    if (bWorkshop) PlayWorkshopClip(GetMesh(),Idle,true);
+    else GetMesh()->SetAnimInstanceClass(AnimClass);
+    // Fit the 180 cm Workshop export to the 168 cm gameplay capsule.
+    GetMesh()->SetRelativeScale3D(FVector(Skin == PeelsSkin ? .89 : bWorkshop ? .94 : .86));
+    ApplyDowned();
+    if (auto* Paint = Choice.Paint ? LoadObject<UMaterialInterface>(nullptr,Choice.Paint) : nullptr)
         for (int32 I=0;I<GetMesh()->GetNumMaterials();++I) GetMesh()->SetMaterial(I,Paint);
+    RefreshSeatAppearance();
     ApplyView();
+    if (bWorkshop)
+        UE_LOG(LogTemp,Display,TEXT("%s outfit applied: %s, idle %s, third person %d"),
+            OutfitName(Skin),*Body->GetName(),*Idle->GetName(),bThirdPerson);
 }
 
-void AWalker::CycleSkin() { ServerSetSkin(static_cast<uint8>((Skin+1) % UE_ARRAY_COUNT(Skins))); }
+void AWalker::OpenCharacterMenu()
+{
+    if (IsLocallyControlled())
+        if (auto* Menu = Cast<UGoffGameInstance>(GetGameInstance())) Menu->ShowMenu(true,true);
+}
+
+int32 AWalker::OutfitCount() { return UE_ARRAY_COUNT(Skins); }
+const TCHAR* AWalker::OutfitName(int32 Index) { return OutfitNames[Index]; }
+const TCHAR* AWalker::OutfitId(int32 Index) { return OutfitIds[Index]; }
+int32 AWalker::PreferredOutfit()
+{
+    return OutfitIndex(GoffSettings::OutfitId);
+}
+
+int32 AWalker::OutfitIndex(const FString& Id)
+{
+    for (int32 I=0; I<OutfitCount(); ++I)
+        if (Id == OutfitId(I)) return I;
+    return 0;
+}
+
+bool AWalker::SetupOutfitPreview(USkeletalMeshComponent* Mesh,int32 Index)
+{
+    if (!Mesh || Index < 0 || Index >= OutfitCount()) return false;
+    const auto& Choice = Skins[Index];
+    auto* Body = LoadObject<USkeletalMesh>(nullptr,Choice.Mesh);
+    if (!Body) return false;
+    Mesh->SetSkeletalMesh(Body);
+    Mesh->SetRelativeRotation(FRotator(0,UsesWorkshopRig(Index) ? WorkshopYaw(Body) : -90.f,0));
+    Mesh->SetRelativeScale3D(FVector(Index == PeelsSkin ? .89 : UsesWorkshopRig(Index) ? .94 : .86));
+    if (auto* Paint = Choice.Paint ? LoadObject<UMaterialInterface>(nullptr,Choice.Paint) : nullptr)
+        for (int32 I=0;I<Mesh->GetNumMaterials();++I) Mesh->SetMaterial(I,Paint);
+    auto* Idle = UsesWorkshopRig(Index) ? WorkshopMotion(TEXT("Workshop_MM_Idle"))
+        : LoadObject<UAnimSequenceBase>(nullptr,TEXT("/Game/Characters/Mannequins/Anims/Unarmed/MM_Idle.MM_Idle"));
+    if (Idle)
+    {
+        Mesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+        Mesh->PlayAnimation(Idle,true);
+    }
+    return true;
+}
+
+void AWalker::ApplyPreferredOutfit()
+{
+    const auto* Car = Cast<AGoffCar>(GetAttachParentActor());
+    const bool bLocalCarDriver = GetNetMode() == NM_Standalone && Car
+        && Car->IsLocallyControlled() && Car->IsDriver(this);
+    if ((IsLocallyControlled() || bLocalCarDriver) && Skin != PreferredOutfit())
+        ServerSetSkin(static_cast<uint8>(PreferredOutfit()));
+}
 
 void AWalker::ServerSetSkin_Implementation(uint8 Value)
 {
@@ -418,14 +577,22 @@ void AWalker::ApplyView()
 {
     // First person shows the real body (so punches have real arms) minus the head.
     // Other players are always seen whole. Only your own first-person body loses its head.
-    const bool bShowAll = bThirdPerson || !IsLocallyControlled();
+    const bool bShowAll = bSeated || bThirdPerson || !IsLocallyControlled();
     for (const TCHAR* Bone : {TEXT("head"),TEXT("thigh_l"),TEXT("thigh_r")})
     {
         if (bShowAll) GetMesh()->UnHideBoneByName(Bone);
         else GetMesh()->HideBoneByName(Bone,PBO_None);
     }
-    for (auto& Part : HeldParts) if (Part) Part->SetOwnerNoSee(!bThirdPerson);
-    for (auto& Part : ViewParts) if (Part) { Part->SetOnlyOwnerSee(true); Part->SetVisibility(!bThirdPerson); }
+    for (auto& Part : HeldParts) if (Part)
+    {
+        Part->SetOwnerNoSee(!bThirdPerson);
+        Part->SetVisibility(!bSeated);
+    }
+    for (auto& Part : ViewParts) if (Part)
+    {
+        Part->SetOnlyOwnerSee(true);
+        Part->SetVisibility(!bSeated && !bThirdPerson);
+    }
 }
 
 void AWalker::SetupPlayerInputComponent(UInputComponent* Input)
@@ -472,12 +639,14 @@ void AWalker::SetupPlayerInputComponent(UInputComponent* Input)
     Bindings->BindAction(Action(GoffSettings::Key(EBind::Flip)),ETriggerEvent::Started,this,&AWalker::CarCommand,0);
     Bindings->BindAction(Action(GoffSettings::Key(EBind::Home)),ETriggerEvent::Started,this,&AWalker::CarCommand,1);
     Bindings->BindAction(Action(GoffSettings::Key(EBind::Lights)),ETriggerEvent::Started,this,&AWalker::CarCommand,2);
-    Bindings->BindAction(Action(GoffSettings::Key(EBind::Skin)),ETriggerEvent::Started,this,&AWalker::CycleSkin);
+    Bindings->BindAction(Action(GoffSettings::Key(EBind::Skin)),ETriggerEvent::Started,this,&AWalker::OpenCharacterMenu);
     int32 Slot = 0;
     for (FKey Key : {EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five,EKeys::Six})
         Bindings->BindAction(Action(Key),ETriggerEvent::Started,this,&AWalker::Choose,Slot++);
-    Bindings->BindAction(Action(EKeys::MouseScrollUp),ETriggerEvent::Started,this,&AWalker::Cycle,-1);
-    Bindings->BindAction(Action(EKeys::MouseScrollDown),ETriggerEvent::Started,this,&AWalker::Cycle,1);
+    Bindings->BindAction(Action(EKeys::MouseScrollUp),ETriggerEvent::Started,this,&AWalker::ScrollWheel,-1);
+    Bindings->BindAction(Action(EKeys::MouseScrollDown),ETriggerEvent::Started,this,&AWalker::ScrollWheel,1);
+    Bindings->BindAction(Action(EKeys::PageUp),ETriggerEvent::Started,this,&AWalker::ZoomFollow,-1);
+    Bindings->BindAction(Action(EKeys::PageDown),ETriggerEvent::Started,this,&AWalker::ZoomFollow,1);
     Subsystem->AddMappingContext(Controls,0);
 }
 
@@ -526,9 +695,23 @@ void AWalker::TogglePerspective()
         ApplyView();
         return;
     }
-    Boom->TargetArmLength = bThirdPerson ? 260 : 0;
+    Boom->TargetArmLength = bThirdPerson ? WalkFollowDistance : 0;
     Boom->SocketOffset = bThirdPerson ? FVector(0,40,25) : FVector(26,0,0);
     ApplyView();
+}
+
+void AWalker::ZoomFollow(int32 Step)
+{
+    if (!bThirdPerson || bTumbling) return;
+    float& Distance = bSeated ? RideFollowDistance : WalkFollowDistance;
+    Distance = GoffSettings::StepFollowZoom(Distance,Step,bSeated);
+    Boom->TargetArmLength = Distance;
+}
+
+void AWalker::ScrollWheel(int32 Step)
+{
+    if (bThirdPerson) ZoomFollow(Step);
+    else if (!bSeated) Cycle(Step);
 }
 
 void AWalker::Stoop(bool Down)
@@ -555,8 +738,31 @@ void AWalker::ApplySeated()
     // joined machine it keeps sending moves the server disagrees with, and the corrections
     // snap the player around inside the car (the stutter).
     GetCharacterMovement()->SetComponentTickEnabled(!bSeated);
+    RefreshSeatAppearance();
     if (bSeated) GetCharacterMovement()->DisableMovement();
-    else { GetCharacterMovement()->StopMovementImmediately(); SetActorRotation(FRotator(0,GetActorRotation().Yaw,0)); }
+    else
+    {
+        GetCharacterMovement()->StopMovementImmediately();
+        SetActorRotation(FRotator(0,GetActorRotation().Yaw,0));
+        if (UsesWorkshopRig(Skin)) GetMesh()->SetRelativeLocation(FVector(0,0,-84));
+    }
+    ApplyView();
+}
+
+void AWalker::RefreshSeatAppearance()
+{
+    const bool bShowSeatedBody = bSeated && HasSeatedPreview();
+    if (bSeated) SetActorHiddenInGame(!bShowSeatedBody);
+    GetMesh()->VisibilityBasedAnimTickOption = bShowSeatedBody
+        ? EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones
+        : EVisibilityBasedAnimTickOption::AlwaysTickPose;
+    if (bShowSeatedBody) GetMesh()->bOnlyAllowAutonomousTickPose = false;
+    else UpdateMeshAllowAutonomousTickPose();
+}
+
+bool AWalker::HasSeatedPreview() const
+{
+    return UsesWorkshopRig(Skin) && WorkshopMotion(TEXT("Workshop_Seated")) != nullptr;
 }
 
 void AWalker::ClientResumeWalking_Implementation(FRotator Facing)
@@ -565,10 +771,11 @@ void AWalker::ClientResumeWalking_Implementation(FRotator Facing)
     GetCharacterMovement()->SetMovementMode(MOVE_Walking);
     if (auto* PC = Cast<APlayerController>(Controller)) PC->SetControlRotation(Facing);
     ApplyView();
+    ApplyPreferredOutfit();
 }
 
 void AWalker::PossessedBy(AController* NewController) { Super::PossessedBy(NewController); ApplyView(); }
-void AWalker::PawnClientRestart() { Super::PawnClientRestart(); ApplyView(); }
+void AWalker::PawnClientRestart() { Super::PawnClientRestart(); ApplyPreferredOutfit(); ApplyView(); }
 
 void AWalker::ServerUse_Implementation()
 {
@@ -629,6 +836,12 @@ void AWalker::MulticastSwing_Implementation(float Length,bool bTool)
     SwingStart = GetWorld()->GetTimeSeconds();
     SwingLength = Length;
     UAnimSequenceBase* Move = bTool && ToolAnim ? ToolAnim.Get() : SwingAnim.Get();
+    if (UsesWorkshopRig(Skin))
+    {
+        Move = WorkshopMotion(bTool ? TEXT("Workshop_MM_Attack_02") : TEXT("Workshop_MM_Attack_01"));
+        if (Move) PlayWorkshopClip(GetMesh(),Move,false);
+        return;
+    }
     if (auto* Anim = GetMesh()->GetAnimInstance(); Anim && Move)
     {
         // The attack animations lunge forward. Keep the capsule where it is.
@@ -704,6 +917,34 @@ void AWalker::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 void AWalker::Tick(float Delta)
 {
     Super::Tick(Delta);
+    if (UsesWorkshopRig(Skin) && bSeated)
+        if (const auto* Car = Cast<AGoffCar>(GetAttachParentActor()))
+        {
+            // This moves the body only. The attached walker remains at the camera anchor.
+            const bool bQ5 = Car->IsA<AGoffQ5>();
+            const double Inboard = GetRootComponent()->GetRelativeLocation().Y < 0 ? 1.0 : -1.0;
+            GetMesh()->SetRelativeLocation(FVector(bQ5 ? -8 : -15,Inboard*(bQ5 ? 7 : 3),(bQ5 ? -106 : -119)));
+        }
+    if (UsesWorkshopRig(Skin) && GetWorld()->GetTimeSeconds() >= SwingStart + SwingLength)
+    {
+        const float Speed = GetVelocity().Size2D();
+        const TCHAR* Clip = TEXT("Workshop_MM_Idle");
+        if (bSeated)
+        {
+            // The low open buggy seat needs the legs stretched forward, not hanging through the floor.
+            const auto* SeatCar = Cast<AGoffCar>(GetAttachParentActor());
+            Clip = SeatCar && !SeatCar->IsA<AGoffQ5>() && WorkshopMotion(TEXT("Workshop_SeatedBuggy")) ? TEXT("Workshop_SeatedBuggy") : TEXT("Workshop_Seated");
+        }
+        else if (GetCharacterMovement()->IsFalling()) Clip = TEXT("Workshop_MM_Fall_Loop");
+        else if (bIsCrouched) Clip = Speed > 10.f ? TEXT("Workshop_CrouchWalk") : TEXT("Workshop_CrouchIdle");
+        else if (Speed > 220.f) Clip = TEXT("Workshop_MF_Unarmed_Jog_Fwd");
+        else if (Speed > 10.f) Clip = TEXT("Workshop_MF_Unarmed_Walk_Fwd");
+        auto* Player = GetMesh()->GetSingleNodeInstance();
+        const auto* Current = Player ? Player->GetCurrentAsset() : nullptr;
+        // Possessing the car can clear the walker's animation instance.
+        if (!Current || Current->GetFName() != FName(Clip))
+            if (auto* Move = WorkshopMotion(Clip)) PlayWorkshopClip(GetMesh(),Move,true);
+    }
     {
         auto* Car = Cast<AGoffCar>(GetAttachParentActor());
         auto* PC = Cast<APlayerController>(Controller);
@@ -718,7 +959,7 @@ void AWalker::Tick(float Delta)
         {
             const bool bOutside = bTumbling || bThirdPerson;
             Boom->SetUsingAbsoluteLocation(bOutside);
-            Boom->TargetArmLength = bOutside ? 650 : 0;
+            Boom->TargetArmLength = bTumbling ? 650 : bThirdPerson ? RideFollowDistance : 0;
             Boom->SocketOffset = FVector::ZeroVector;
             Boom->bDoCollisionTest = !bTumbling;
             if (bOutside) Boom->SetWorldLocation(Car->ChasePivot());
@@ -728,7 +969,7 @@ void AWalker::Tick(float Delta)
         {
             Boom->SetUsingAbsoluteLocation(false);
             Boom->SetRelativeLocation(FVector(0,0,BaseEyeHeight));
-            Boom->TargetArmLength = bThirdPerson ? 260 : 0;
+            Boom->TargetArmLength = bThirdPerson ? WalkFollowDistance : 0;
             Boom->SocketOffset = bThirdPerson ? FVector(0,40,25) : FVector(26,0,0);
             Boom->bDoCollisionTest = true;
         }
@@ -830,7 +1071,9 @@ void AWalker::Knock(const FVector& Direction,float Damage)
 void AWalker::ApplyDowned()
 {
     // Lie back on the ground. Mouse and movement are ignored until the player gets up.
-    const FQuat Upright = FQuat(FRotator(0,-90,0));
+    const float Yaw = UsesWorkshopRig(Skin) && GetMesh()->GetSkeletalMeshAsset()
+        ? WorkshopYaw(GetMesh()->GetSkeletalMeshAsset()) : -90.f;
+    const FQuat Upright = FQuat(FRotator(0,Yaw,0));
     GetMesh()->SetRelativeRotation(bDowned ? FQuat(FRotator(-88,0,0))*Upright : Upright);
     GetMesh()->SetRelativeLocation(bDowned ? FVector(0,0,-40) : FVector(0,0,-84));
     if (bDowned) PlaySynth(GetWorld(),ESound::Thud,GetActorLocation(),1.f);
@@ -861,6 +1104,9 @@ void AWalker::Strike(const FHitResult& Hit,float Damage,const FVector& Direction
         Target->ActorHasTag(TEXT("Debris")) || Target->GetClass()->GetName().Contains(TEXT("Landscape")) ||
         !Part->IsA<UStaticMeshComponent>())
         return;
+
+    // The modeled house is one solid piece (and enterable): a blow only thuds, nothing crumbles.
+    if (Target->IsA<APilotHome>()) { if (HasAuthority()) MulticastDent(Target,Part->GetFName(),INDEX_NONE,false,0.f,Hit.ImpactPoint,Direction); return; }
 
     // Small props go in one piece. Everything else breaks one component at a
     // time, and instanced meshes (trees, fences) one instance at a time.

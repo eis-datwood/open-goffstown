@@ -5,9 +5,47 @@
 #include "GoffSettings.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/SpringArmComponent.h"
 #include "Camera/PlayerCameraManager.h"
+#include "Camera/CameraActor.h"
 #include "InputKeyEventArgs.h"
 #include "TimerManager.h"
+#include "Animation/AnimSingleNodeInstance.h"
+
+static FAutoConsoleCommandWithWorld WorkshopSeatFit(TEXT("GoffTestSeatFit"),
+    TEXT("Capture the Workshop driver in the Q5 or, with -TestBuggySeat, the buggy."),
+    FConsoleCommandWithWorldDelegate::CreateLambda([](UWorld* World)
+{
+    if (!World || !World->IsGameWorld()) return;
+    auto* PC = World->GetFirstPlayerController();
+    auto* Walker = PC ? Cast<AWalker>(PC->GetPawn()) : nullptr;
+    if (!Walker || !Walker->HasSeatedPreview()) return;
+    const bool bBuggy = FParse::Param(FCommandLine::Get(),TEXT("TestBuggySeat"));
+    AGoffCar* Car = nullptr;
+    for (TActorIterator<AGoffCar> It(World); It; ++It)
+        if (It->IsA<AGoffQ5>() != bBuggy) { Car = *It; break; }
+    if (!Car) return;
+    if (auto* Menu = Cast<UGoffGameInstance>(World->GetGameInstance())) Menu->HideMenu();
+    Walker->SetActorLocation(Car->GetActorLocation() - Car->GetActorRightVector()*150);
+    Car->Enter(Walker);
+    FTimerHandle CameraTimer;
+    World->GetTimerManager().SetTimer(CameraTimer,FTimerDelegate::CreateWeakLambda(Car,[=]{
+        const FTransform Frame = Car->GetActorTransform();
+        const FVector Focus = Frame.TransformPosition(FVector(0,0,75));
+        const FVector Eye = Frame.TransformPosition(FVector(325,-340,232));
+        if (auto* Camera = World->SpawnActor<ACameraActor>(Eye,(Focus-Eye).Rotation())) PC->SetViewTarget(Camera);
+        auto* Mesh = Walker->GetMesh();
+        auto* Animation = Mesh->GetSingleNodeInstance();
+        UE_LOG(LogTemp,Display,TEXT("Workshop seat clip %s time %.2f"),
+            Animation ? *GetNameSafe(Animation->GetCurrentAsset()) : TEXT("none"),
+            Animation ? Animation->GetCurrentTime() : 0.f);
+        for (const TCHAR* Bone : {TEXT("head"),TEXT("hand_l"),TEXT("hand_r"),TEXT("pelvis")})
+            UE_LOG(LogTemp,Display,TEXT("Workshop seat %s %s"),Bone,
+                *Frame.InverseTransformPosition(Mesh->GetSocketLocation(Bone)).ToString());
+    }),2.f,false);
+    FTimerHandle ShotTimer;
+    World->GetTimerManager().SetTimer(ShotTimer,FTimerDelegate::CreateWeakLambda(PC,[=]{ PC->ConsoleCommand(TEXT("Shot")); }),3.f,false);
+}));
 
 // Run in a fresh AleneTown -game session. Exercise the real View binding and
 // recovery path, measuring the final camera rather than the spring arm pivot.
@@ -29,6 +67,93 @@ static FAutoConsoleCommandWithWorld RolloverCheck(TEXT("GoffTestRollover"),
         World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(Car,Callback),Time,false);
     };
     auto* Menu = CastChecked<UGoffGameInstance>(World->GetGameInstance());
+    if (FParse::Param(FCommandLine::Get(),TEXT("FollowZoomCheck")))
+    {
+        auto Tap = [=](float Time,FKey Key)
+        {
+            for (bool Down : {true,false})
+                After(Time + (Down ? 0.f : .04f),[=]{
+                    PC->InputKey(FInputKeyEventArgs(nullptr,FInputDeviceId::CreateFromInternalId(0),
+                        Key,Down ? IE_Pressed : IE_Released,Down ? 1.f : 0.f,false,FPlatformTime::Cycles64()));
+                });
+        };
+        auto Check = [=](float Time,const TCHAR* Label,float Expected)
+        {
+            After(Time,[=]{
+                const auto* Boom = PC->GetPawn()->FindComponentByClass<USpringArmComponent>();
+                const bool bPass = Boom && FMath::IsNearlyEqual(Boom->TargetArmLength,Expected);
+                UE_LOG(LogTemp,Display,TEXT("FollowZoom %s %.1f %s"),Label,
+                    Boom ? Boom->TargetArmLength : -1.f,bPass ? TEXT("PASS") : TEXT("FAIL"));
+            });
+        };
+        const FKey View = GoffSettings::Key(GoffSettings::EBind::View);
+        After(.1f,[=]{ Menu->HideMenu(); });
+        Tap(.2f,EKeys::PageUp);
+        Check(.3f,TEXT("walking first person"),0.f);
+        Tap(.4f,View);
+        Tap(.5f,EKeys::MouseScrollUp);
+        Check(.6f,TEXT("walking wheel in"),225.f);
+        Tap(.7f,EKeys::PageDown);
+        Check(.8f,TEXT("walking page out"),260.f);
+        After(1.f,[=]{
+            Walker->SetActorLocation(Car->GetActorLocation()+Car->GetActorRightVector()*(Passenger ? 150 : -150));
+            Car->Enter(Walker);
+        });
+        for (int32 I=0; I<8; ++I) Tap(1.2f + I*.1f,EKeys::PageUp);
+        Check(2.05f,TEXT("vehicle minimum"),450.f);
+        for (int32 I=0; I<9; ++I) Tap(2.2f + I*.1f,EKeys::MouseScrollDown);
+        Check(3.15f,TEXT("vehicle maximum"),950.f);
+        Tap(3.3f,View);
+        Tap(3.5f,EKeys::PageUp);
+        Check(3.65f,TEXT("vehicle first person"),0.f);
+        Tap(3.8f,View);
+        Check(4.f,TEXT("vehicle distance restored"),950.f);
+        return;
+    }
+    if (FParse::Param(FCommandLine::Get(),TEXT("WorkshopSwapCheck")))
+    {
+        GoffSettings::OutfitId = AWalker::OutfitId(0);
+        Walker->ApplyPreferredOutfit();
+        auto Equip = [=](int32 Index)
+        {
+            GoffSettings::OutfitId = AWalker::OutfitId(Index);
+            if (PC->GetPawn() == Car) Car->ApplyDriverOutfitPreference();
+            else Walker->ApplyPreferredOutfit();
+        };
+        auto Check = [=](bool bWorkshop)
+        {
+            auto* Anim = Walker->GetMesh()->GetSingleNodeInstance();
+            const bool bSeatedPose = Anim && Anim->GetCurrentAsset()
+                && Anim->GetCurrentAsset()->GetFName() == FName(TEXT("Workshop_Seated"));
+            const bool bPass = Walker->GetAttachParentActor() == Car
+                && Walker->HasSeatedPreview() == bWorkshop && Walker->IsHidden() != bWorkshop
+                && bSeatedPose == bWorkshop;
+            UE_LOG(LogTemp,Display,TEXT("WorkshopSwap %s %s"),
+                bWorkshop ? TEXT("workshop") : TEXT("mannequin"),bPass ? TEXT("PASS") : TEXT("FAIL"));
+        };
+        After(1.2f,[=]{ Check(false); Equip(AWalker::OutfitIndex(TEXT("workshop"))); });
+        After(1.4f,[=]{ Check(true); Equip(0); });
+        After(1.6f,[=]{ Check(false); Equip(AWalker::OutfitIndex(TEXT("workshop"))); });
+        After(1.8f,[=]{ Check(true); });
+    }
+    if (FParse::Param(FCommandLine::Get(),TEXT("WorkshopSeatCheck")))
+    {
+        auto CheckPose = [Walker](const TCHAR* Name, bool bAttached)
+        {
+            auto* Instance = Walker->GetMesh()->GetSingleNodeInstance();
+            const auto* Clip = Instance ? Instance->GetCurrentAsset() : nullptr;
+            const bool bPass = Clip && Clip->GetFName() == FName(Name) && !Walker->IsHidden()
+                && (Walker->GetAttachParentActor() != nullptr) == bAttached;
+            UE_LOG(LogTemp,Display,TEXT("WorkshopPose %s %s"),Name,bPass ? TEXT("PASS") : TEXT("FAIL"));
+        };
+        After(.2f,[=]{ Menu->HideMenu(); Walker->Crouch(); });
+        After(.45f,[=]{ CheckPose(TEXT("Workshop_CrouchIdle"),false); });
+        for (int32 Frame=30;Frame<54;++Frame)
+            After(Frame/60.f,[=]{ Walker->AddMovementInput(Walker->GetActorForwardVector()); });
+        After(.85f,[=]{ CheckPose(TEXT("Workshop_CrouchWalk"),false); });
+        After(.92f,[=]{ Walker->UnCrouch(); });
+        After(1.3f,[=]{ CheckPose(TEXT("Workshop_Seated"),true); });
+    }
     After(1,[=]{
         Menu->HideMenu();
         Walker->SetActorLocation(Car->GetActorLocation()+Car->GetActorRightVector()*(Passenger ? 150 : -150));
