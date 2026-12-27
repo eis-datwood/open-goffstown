@@ -138,11 +138,19 @@ void AExplorationMode::StartPlay()
         };
         for (const FPost& Post : Posts)
         {
-            FHitResult Ground;
-            const FVector Top(Post.X,Post.Y,12000);
+            // Find the ground itself: step past anything else above it (tree crowns, roofs).
             double Z = 3300;
-            if (GetWorld()->LineTraceSingleByChannel(Ground,Top,Top-FVector(0,0,20000),ECC_WorldStatic))
-                Z = Ground.ImpactPoint.Z;
+            FCollisionQueryParams Query(TEXT("MailboxGround"),false);
+            const FVector Top(Post.X,Post.Y,12000);
+            for (int32 Try=0;Try<12;++Try)
+            {
+                FHitResult Ground;
+                if (!GetWorld()->LineTraceSingleByChannel(Ground,Top,Top-FVector(0,0,20000),ECC_WorldStatic,Query)) break;
+                const AActor* Hit = Ground.GetActor();
+                if (Hit && (Hit->GetClass()->GetName().Contains(TEXT("Landscape")) || Hit->ActorHasTag(TEXT("GroundPatch62"))))
+                { Z = Ground.ImpactPoint.Z; break; }
+                if (Ground.GetComponent()) Query.AddIgnoredComponent(Ground.GetComponent()); else break;
+            }
             if (auto* Box = GetWorld()->SpawnActor<AMailbox>(FVector(Post.X,Post.Y,Z),FRotator(0,Post.Yaw,0)))
                 Box->SetNumber(Post.Number);
         }
@@ -353,7 +361,12 @@ void AWalker::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeP
 void AWalker::BeginPlay()
 {
     Super::BeginPlay();
-    if (IsLocallyControlled()) { GoffSettings::Load(); ApplyRunSetting(); }
+    if (IsLocallyControlled())
+    {
+        GoffSettings::Load(); ApplyRunSetting();
+        // The default near plane (10 cm) clips walls when the eye is close to them; the house walls are 20 cm thick.
+        if (IConsoleVariable* Near = IConsoleManager::Get().FindConsoleVariable(TEXT("r.SetNearClipPlane"))) Near->Set(2.f);
+    }
     // First thing a player sees in a built game is the main menu (not in the editor).
     if (IsLocallyControlled() && GetNetMode() != NM_DedicatedServer && !GetWorld()->IsPlayInEditor())
         if (auto* GI = Cast<UGoffGameInstance>(GetGameInstance()); GI && !GI->bStarted)

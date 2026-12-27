@@ -107,6 +107,7 @@ private:
     UPROPERTY(ReplicatedUsing=ApplyLamps) bool bLamps = false;
     float Gas = 0, Brake = 0, Steer = 0, SteerNow = 0;
     bool bHand = false;
+    bool bParkedDamped = false;
     bool bSeatView = false; // requested view survives a rollover
     bool bRolloverView = false;
     void ApplyCameraMode();
@@ -136,6 +137,9 @@ private:
     void Leave();
     UFUNCTION() void ApplyLamps();
     UFUNCTION(Server,Reliable) void ServerLeave();
+    // Diagnostic: names what the car body strikes (upright surfaces only) in the game log.
+    UFUNCTION() void LogHit(UPrimitiveComponent* Comp,AActor* Other,UPrimitiveComponent* OtherComp,FVector Impulse,const FHitResult& Hit);
+    double LastHitLog = 0;
     UFUNCTION(Server,Reliable) void ServerLamps(bool On);
 };
 

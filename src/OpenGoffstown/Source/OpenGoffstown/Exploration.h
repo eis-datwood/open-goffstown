@@ -58,6 +58,8 @@ public:
     UFUNCTION(Client,Reliable) void ClientResumeWalking(FRotator Facing);
     // Rebuilds the key bindings after the player changes them in Settings.
     void RefreshControls() { if (InputComponent) SetupPlayerInputComponent(InputComponent); }
+    // Ignore the use key for a moment: the click that got you out of a car must not also get you back in.
+    void HoldUse(float Seconds) { NextUse = GetWorld()->GetTimeSeconds() + Seconds; }
 private:
     UPROPERTY(ReplicatedUsing=ApplyDowned) bool bDowned = false;
     UPROPERTY(ReplicatedUsing=ApplySeated) bool bSeated = false;
@@ -133,6 +135,7 @@ public:
     virtual void BeginPlay() override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
     void Use(AWalker* Walker);
+    virtual void Tick(float Delta) override;
 private:
     UPROPERTY() TObjectPtr<UStaticMesh> Cube;
     UPROPERTY() TObjectPtr<UMaterialInterface> Surface;
@@ -141,6 +144,28 @@ private:
     UPROPERTY() TArray<TObjectPtr<class UPointLightComponent>> Lights;
     UPROPERTY(ReplicatedUsing=ApplyState) bool Open = false;
     UPROPERTY(ReplicatedUsing=ApplyState) bool Lit = true;
+    // Blender house: one bit per garage door, set when it is rolled up out of the opening.
+    UPROPERTY(ReplicatedUsing=ApplyState) uint8 GarageOpen = 0;
+    UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> Garage;
+    TArray<FVector> GarageAt;
+    // Each door is GarageSections panels (Garage holds them door by door). Panels ride a track: straight up,
+    // round a bend, then flat under the ceiling. All of this is in actor space, in centimetres.
+    static constexpr int32 GarageSections = 4;
+    // Blender house doors (front, pantry, basement, bathroom, garage to basement): one bit each, set when open.
+    UPROPERTY(ReplicatedUsing=ApplyState) uint16 LeafOpen = 0;
+    UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> Leaves;
+    TArray<FVector> LeafSlide;     // a sliding leaf's travel in actor space (zero for a hinged door)
+    TArray<FVector> LeafHinge;     // hinge edge in actor space, centimetres
+    TArray<FVector> LeafAt;        // centre, for aiming
+    TArray<float> LeafT;           // 0 closed .. 1 open
+    void PoseLeaf(int32 I);
+    TArray<FVector> GarageIn;     // per door: horizontal direction into the garage
+    TArray<FVector> GarageAxis;    // per door: axis that tips a panel's top toward GarageIn
+    TArray<double> GarageTop;      // per door: height of the door head
+    TArray<FVector> PanelAt;       // per panel: centre when closed
+    TArray<float> GarageT;         // per door: 0 closed .. 1 open, moves toward the replicated state
+    void PoseGarage(int32 I);
     UFUNCTION() void ApplyState();
     void Build();
+    bool BuildFromBlender();
 };

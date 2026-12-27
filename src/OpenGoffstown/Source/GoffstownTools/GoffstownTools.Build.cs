@@ -7,7 +7,7 @@ public class GoffstownTools : ModuleRules
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
         PrivateIncludePaths.Add(System.IO.Path.Combine(ModuleDirectory,"..","OpenGoffstown"));
         PrivateDependencyModuleNames.AddRange(new[] {
-            "Core", "CoreUObject", "Engine", "UnrealEd", "Landscape", "ImageWrapper",
+            "Core", "CoreUObject", "Engine", "UnrealEd", "Landscape", "Foliage", "ImageWrapper",
             "ProceduralMeshComponent", "MaterialEditor", "AssetTools", "OpenGoffstown"
         });
     }

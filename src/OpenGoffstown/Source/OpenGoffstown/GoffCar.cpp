@@ -34,7 +34,7 @@ UGoffWheelFront::UGoffWheelFront()
     AxleType = EAxleType::Front;
     WheelRadius = 39; WheelWidth = 28; WheelMass = 20;
     bAffectedBySteering = true; MaxSteerAngle = 38;
-    bAffectedByEngine = true; bAffectedByBrake = true; bAffectedByHandbrake = false;
+    bAffectedByEngine = true; bAffectedByBrake = true; bAffectedByHandbrake = true;
     FrictionForceMultiplier = 3.f;
     SuspensionMaxRaise = 10; SuspensionMaxDrop = 10;
     SuspensionDampingRatio = .8f; SpringRate = 90;
@@ -216,6 +216,7 @@ void AGoffCar::PossessedBy(AController* NewController)
     // spin against it until Space is tapped.
     Gas = Brake = Steer = 0; bHand = false;
     GetVehicleMovement()->SetHandbrakeInput(false);
+    if (bParkedDamped && GetMesh()) { GetMesh()->SetLinearDamping(.01f); GetMesh()->SetAngularDamping(0.f); bParkedDamped = false; }
 }
 
 void AGoffCar::UnPossessed()
@@ -332,6 +333,7 @@ void AGoffCar::Tick(float Delta)
     {
         // Ease the wheel toward the key instead of snapping to full lock.
         SteerNow = FMath::FInterpConstantTo(SteerNow,Steer,Delta,Steer == 0 ? 4.f : 2.2f);
+        if (bParkedDamped && GetMesh()) { GetMesh()->SetLinearDamping(.01f); GetMesh()->SetAngularDamping(0.f); bParkedDamped = false; }
         auto* Move = GetVehicleMovement();
         Move->SetThrottleInput(Gas);
         Move->SetBrakeInput(Brake);
@@ -345,6 +347,9 @@ void AGoffCar::Tick(float Delta)
         auto* Move = GetVehicleMovement();
         Move->SetThrottleInput(0); Move->SetSteeringInput(0);
         Move->SetBrakeInput(1); Move->SetHandbrakeInput(true);
+        // Hold it against a slope: heavy damping while it is nearly still (a hard push still moves it).
+        if (UPrimitiveComponent* Body = GetMesh())
+            if (Body->GetPhysicsLinearVelocity().Size() < 60.f) { Body->SetLinearDamping(6.f); Body->SetAngularDamping(6.f); bParkedDamped = true; }
     }
     // Like most driving games: after a moment without mouse input the view swings back
     // behind (or ahead of) the car so you can see where you are going.
@@ -477,6 +482,18 @@ void AGoffCar::BeginPlay()
     Super::BeginPlay();
     UpdateChase(0);
     Home = GetActorTransform();   // where it was parked, for the return key
+    GetMesh()->BodyInstance.bNotifyRigidBodyCollision = true;
+    GetMesh()->OnComponentHit.AddDynamic(this,&AGoffCar::LogHit);
+}
+
+void AGoffCar::LogHit(UPrimitiveComponent* Comp,AActor* Other,UPrimitiveComponent* OtherComp,FVector Impulse,const FHitResult& Hit)
+{
+    const double Now = GetWorld()->GetTimeSeconds();
+    if (Now - LastHitLog < .25 || FMath::Abs(Hit.ImpactNormal.Z) > .7) return;
+    LastHitLog = Now;
+    UE_LOG(LogTemp,Display,TEXT("CarHit: %s / %s at %.0f,%.0f,%.0f normal %.2f,%.2f,%.2f speed %.0f"),
+        Other ? *Other->GetClass()->GetName() : TEXT("?"),OtherComp ? *OtherComp->GetName() : TEXT("?"),
+        Hit.ImpactPoint.X,Hit.ImpactPoint.Y,Hit.ImpactPoint.Z,Hit.ImpactNormal.X,Hit.ImpactNormal.Y,Hit.ImpactNormal.Z,GetVelocity().Size());
 }
 
 void AGoffCar::StartRight()
@@ -585,18 +602,33 @@ void AGoffCar::Exit(AWalker* Walker)
 {
     if (!HasAuthority() || !Walker) return;
     const bool bDriver = Walker == Driver;
-    // Step out on your own side, onto whatever ground is there.
-    const FVector Side = GetActorLocation() + GetActorRightVector()*(bDriver ? -260 : 260);
-    FVector Spot = Side + FVector(0,0,100);
-    FHitResult Ground;
+    // Step out on your own side, as far as there is room: inside a garage the open floor is close to the
+    // car, outside it is farther. The ground must be near the car's own level and the capsule must fit.
     FCollisionQueryParams Ignore(NAME_None,false,this);
     Ignore.AddIgnoredActor(Walker);
-    if (GetWorld()->LineTraceSingleByChannel(Ground,Side + FVector(0,0,300),Side - FVector(0,0,800),ECC_WorldStatic,Ignore))
-        Spot = Ground.ImpactPoint + FVector(0,0,Walker->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 4);
+    const float Half = Walker->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+    const float Rad = Walker->GetCapsuleComponent()->GetScaledCapsuleRadius();
+    const FVector Origin = GetActorLocation();
+    FVector Spot = Origin + FVector(0,0,250);
+    bool bFound = false;
+    const float Sides[2] = { bDriver ? -1.f : 1.f, bDriver ? 1.f : -1.f };
+    const float Dists[7] = { 260,200,150,120,330,420,90 };
+    for (int32 Pass = 0; Pass < 2 && !bFound; ++Pass)
+        for (float Dist : Dists)
+        {
+            const FVector Side = Origin + GetActorRightVector()*(Sides[Pass]*Dist);
+            FHitResult Ground;
+            if (!GetWorld()->LineTraceSingleByChannel(Ground,FVector(Side.X,Side.Y,Origin.Z + 120),FVector(Side.X,Side.Y,Origin.Z - 150),ECC_WorldStatic,Ignore)) continue;
+            if (Ground.ImpactNormal.Z < .7f) continue;
+            const FVector Try = Ground.ImpactPoint + FVector(0,0,Half + 4);
+            if (GetWorld()->OverlapBlockingTestByChannel(Try,FQuat::Identity,ECC_Pawn,FCollisionShape::MakeCapsule(Rad,Half),Ignore)) continue;
+            Spot = Try; bFound = true; break;
+        }
     const FRotator Facing(0,GetActorRotation().Yaw,0);
     Walker->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
     Walker->SetActorScale3D(FVector::OneVector);
     Walker->SetActorLocationAndRotation(Spot,Facing,false,nullptr,ETeleportType::TeleportPhysics);
+    Walker->HoldUse(.8f);
     Walker->SetActorEnableCollision(true);
     Walker->SetSeated(false);
     Walker->SetActorHiddenInGame(false);

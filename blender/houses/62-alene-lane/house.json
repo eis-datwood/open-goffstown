@@ -1,0 +1,25 @@
+{
+  "address": "62 Alene Lane",
+  "generator": "blender/scripts/house_62_alene.py",
+  "units": "meters, front faces -Y, origin on the ground at the center of the combined footprint",
+  "dimensions_source": "assessor physical record, see docs/plan.md",
+  "main_block_m": [10.363, 7.315],
+  "wing_m": [4.267, 6.706],
+  "porch_depth_m": 1.524,
+  "deck_m": [3.658, 3.658],
+  "upper_floor_overhang_rear_m": 0.610,
+  "look": "see gis/house-looks.csv",
+  "site": {
+    "z0": "GIS terrain height at the house",
+    "garage_floor_below_terrain_m": 2.3,
+    "garage_floor_note": "Estimate. The garage was excavated after the GIS terrain was surveyed. Measure in Unreal and update GARAGE_DROP in the script.",
+    "excavation_object": ["Site_Excavation_Garage", "Site_Excavation_Basement"],
+    "excavation_note": "Wing footprint plus a 3 m apron on the west. Not a render mesh. The game cuts a Landscape hole or lowers the terrain inside it."
+  },
+  "named_objects": {
+    "doors": ["Door_Front", "Door_Slider", "Door_Garage_1", "Door_Garage_2"],
+    "windows": "Window_<Face>_<Room>_<n>"
+  },
+  "levels_m": {"basement_floor": -2.3, "first_floor": 0.6, "first_ceiling": 3.0, "second_floor": 3.3},
+  "hand_made_exceptions": []
+}
