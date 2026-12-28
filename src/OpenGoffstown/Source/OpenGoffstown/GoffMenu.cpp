@@ -1,4 +1,5 @@
 #include "GoffMenu.h"
+#include "GoffEvents.h"
 #include "Engine/StaticMeshActor.h"
 #include "Components/StaticMeshComponent.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -126,6 +127,8 @@ void UGoffGameInstance::Init()
 
 void UGoffGameInstance::ShowMenu(bool bPause,bool bOpenCharacter)
 {
+    bEvents = false;
+    EventNotice.Reset();
     bCredits = false;
     bGraphics = false;
     bSettings = false;
@@ -357,6 +360,27 @@ void UGoffGameInstance::Rebuild(bool bPause)
         Box->AddSlot().AutoHeight().Padding(0,10,0,0)[ Button(TEXT("Change keys..."),[this,bPause]{ bKeys = true; Rebuild(bPause); }) ];
         Box->AddSlot().AutoHeight().Padding(0,10,0,0)[ Button(TEXT("Back"),[this,bPause]{ bSettings = false; Rebuild(bPause); }) ];
     }
+    else if (bEvents)
+    {
+        auto* Events = GetWorld()->GetGameState<AGoffEvents>();
+        Box->AddSlot().AutoHeight()[Label(TEXT("Server events   /   Paintball"))];
+        Box->AddSlot().AutoHeight().Padding(0,8)[Label(TEXT("2+ players on foot. Teams alternate. Each enemy hit scores one."),13)];
+        if (!EventNotice.IsEmpty()) Box->AddSlot().AutoHeight()[Label(*EventNotice,14)];
+        if (Events && Events->Active())
+            Box->AddSlot().AutoHeight()[Button(TEXT("Cancel round"),[this]{
+                if (auto* State = GetWorld()->GetGameState<AGoffEvents>()) State->Cancel(LocalPC());
+                Play();
+            })];
+        else
+            Box->AddSlot().AutoHeight()[Button(TEXT("Start paintball"),[this]{
+                if (auto* State = GetWorld()->GetGameState<AGoffEvents>())
+                {
+                    EventNotice = State->StartPaintball(LocalPC());
+                    if (EventNotice.IsEmpty()) Play(); else Rebuild(true);
+                }
+            })];
+        Box->AddSlot().AutoHeight().Padding(0,4)[Button(TEXT("Back"),[this]{ bEvents=false; Rebuild(true); })];
+    }
     else if (bCredits)
     {
         Box->AddSlot().MaxHeight(320).Padding(0,0,0,12)[ SNew(SScrollBox) + SScrollBox::Slot()[ SNew(STextBlock).Text(FText::FromString(CreditsText)).AutoWrapText(true) ] ];
@@ -365,6 +389,8 @@ void UGoffGameInstance::Rebuild(bool bPause)
     else
     {
         Box->AddSlot().AutoHeight().Padding(0,3)[ Button(bPause ? TEXT("Resume") : TEXT("Play (solo)"),[this]{ Play(); }) ];
+        if (bPause && GetWorld()->GetNetMode()==NM_ListenServer && GetWorld()->GetGameState<AGoffEvents>())
+            Box->AddSlot().AutoHeight().Padding(0,3)[Button(TEXT("Server events"),[this]{ bEvents=true; EventNotice.Reset(); Rebuild(true); })];
         if (bPause && GetWorld()->GetMapName().Contains(TEXT("AleneTown")))
             Box->AddSlot().AutoHeight().Padding(0,3)[ Button(TEXT("Move minimap"),[this]{
                 MapPreview=GoffSettings::MapPosition;

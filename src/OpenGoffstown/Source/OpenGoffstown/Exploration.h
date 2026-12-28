@@ -32,6 +32,8 @@ class AWalker : public ACharacter
     GENERATED_BODY()
 public:
     AWalker();
+    UPROPERTY(ReplicatedUsing=ApplyHeld) uint8 EventTeam = 0;
+    void SetEventTeam(uint8 Team) { EventTeam = Team; ApplyHeld(); ForceNetUpdate(); }
     virtual void CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult) override;
     virtual void BeginPlay() override;
     virtual void Tick(float Delta) override;

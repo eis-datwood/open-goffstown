@@ -1,4 +1,5 @@
 #include "GoffHUD.h"
+#include "GoffEvents.h"
 #include "GoffSettings.h"
 #include "MapFeatures.h"
 #include "Widgets/Layout/SBorder.h"
@@ -31,7 +32,7 @@ void AGoffHUD::DrawNameTags()
         if (GetWorld()->LineTraceTestByChannel(Eye,Head,ECC_Visibility,Query)) continue;   // behind a wall or tree
         const FVector Screen = Project(Head);
         if (Screen.Z <= 0) continue;
-        const FString Name = Other->GetPlayerState()->GetPlayerName();
+        const FString Name = FString(Other->EventTeam==1 ? TEXT("[Red] ") : Other->EventTeam==2 ? TEXT("[Blue] ") : TEXT("")) + Other->GetPlayerState()->GetPlayerName();
         float TW, TH;
         const float Scale = 2.0f;
         GetTextSize(Name,TW,TH,Font,Scale);
@@ -67,6 +68,24 @@ void AGoffHUD::DrawHUD()
     UFont* Font = GEngine->GetMediumFont();
     const float W = Canvas->SizeX, H = Canvas->SizeY;
 
+    if (auto* Events = GetWorld()->GetGameState<AGoffEvents>())
+    {
+        const bool Live = Events->Active();
+        if (Live || Events->GetServerWorldTimeSeconds()<Events->ResultUntil)
+        {
+            const FString Line = Live ? FString::Printf(TEXT("Paintball    Red %d   Blue %d    First to %d    %s"),
+                Events->Red,Events->Blue,Events->Goal,Walker->EventTeam==1 ? TEXT("You: Red") : Walker->EventTeam==2 ? TEXT("You: Blue") : TEXT("Waiting for next round")) : Events->Result;
+            float TW,TH;
+            GetTextSize(Line,TW,TH,Font);
+            DrawRect(FLinearColor(0,0,0,.75f),(W-TW)/2-12,20,TW+24,TH+12);
+            DrawText(Line,FLinearColor::White,(W-TW)/2,26,Font);
+        }
+        if (Live)
+        {
+            if (Walker->EventTeam) DrawRect(FLinearColor::White,W/2-2,H/2-2,4,4);
+            return;
+        }
+    }
     // Crosshair and focus label.
     DrawRect(FLinearColor(1,1,1,.8f),W/2-2,H/2-2,4,4);
     if (APickup* Target = Walker->FocusedPickup())
@@ -376,6 +395,33 @@ void AGoffController::BeginPlay()
 {
     Super::BeginPlay();
 #if WITH_EDITOR
+    if (IsLocalController() && FParse::Param(FCommandLine::Get(),TEXT("CheckPaintball")))
+    {
+        FTimerHandle Check;
+        GetWorldTimerManager().SetTimer(Check,FTimerDelegate::CreateWeakLambda(this,[this,Started=false]() mutable
+        {
+            auto* State = GetWorld()->GetGameState<AGoffEvents>();
+            auto* Me = Cast<AWalker>(GetPawn());
+            if (!State || !Me) return;
+            if (HasAuthority() && !Started)
+            {
+                if (!State->StartPaintball(this).IsEmpty()) return;
+                Started = true;
+                return;
+            }
+            if (HasAuthority() && State->Active())
+                for (TActorIterator<AWalker> It(GetWorld()); It; ++It)
+                    if (It->EventTeam && *It != Me)
+                    {
+                        SetControlRotation((It->GetActorLocation()-Me->GetPawnViewLocation()).Rotation());
+                        State->Fire(Me);
+                        break;
+                    }
+            UE_LOG(LogTemp,Display,TEXT("PaintCheck team=%d live=%d score=%d result=%s"),
+                Me->EventTeam,State->Active(),State->Red+State->Blue,*State->Result);
+        }),.65f,true);
+        return;
+    }
     if (!IsLocalController() || !FParse::Param(FCommandLine::Get(),TEXT("CheckRideNet"))) return;
     FTimerHandle Timer;
     GetWorldTimerManager().SetTimer(Timer,FTimerDelegate::CreateWeakLambda(this,

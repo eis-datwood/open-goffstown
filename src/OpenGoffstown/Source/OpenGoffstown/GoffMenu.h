@@ -24,6 +24,8 @@ private:
     FTSTicker::FDelegateHandle LanTick;
     void FillLan();
     FString Address = TEXT("127.0.0.1:7777");
+    bool bEvents = false;
+    FString EventNotice;
     bool bCredits = false;
     bool bGraphics = false;
     bool bSettings = false;

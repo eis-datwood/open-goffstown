@@ -1,4 +1,5 @@
 #include "Exploration.h"
+#include "GoffEvents.h"
 #include "GoffNet.h"
 #include "GoffLan.h"
 #include "GoffMenu.h"
@@ -38,6 +39,7 @@
 
 AExplorationMode::AExplorationMode()
 {
+    GameStateClass = AGoffEvents::StaticClass();
     DefaultPawnClass = AWalker::StaticClass();
     PlayerControllerClass = AGoffController::StaticClass();
     HUDClass = AGoffHUD::StaticClass();
@@ -404,6 +406,7 @@ void AWalker::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeP
     DOREPLIFETIME(AWalker,bTorch);
     DOREPLIFETIME(AWalker,bDowned);
     DOREPLIFETIME(AWalker,bBikeCrash);
+    DOREPLIFETIME(AWalker,EventTeam);
     DOREPLIFETIME(AWalker,bSeated);
 }
 
@@ -565,7 +568,14 @@ void AWalker::RefreshHeld()
     HeldParts.Reset(); ViewParts.Reset(); Lenses.Reset();
     const FName Id = Inventory->GetHeldId();
     TArray<FItemPart> Parts;
-    ItemParts(Id,Parts);
+    if (EventTeam)
+    {
+        Parts.Add({0,{0,0,4},{5,4,14},TEXT("222731")});
+        Parts.Add({0,{4,0,12},{24,6,7},EventTeam==1 ? TEXT("ED4433") : TEXT("288BFF")});
+        Parts.Add({0,{26,0,12},{22,3,3},TEXT("242935")});
+        Parts.Add({2,{3,0,20},{14,8,9},TEXT("343945")});
+    }
+    else ItemParts(Id,Parts);
     auto* Paint = LoadObject<UMaterialInterface>(nullptr,PaintPath);
     for (int32 Copy=0;Copy<2;++Copy)
         for (int32 I=0;I<Parts.Num();++I)
@@ -580,7 +590,7 @@ void AWalker::RefreshHeld()
         }
     for (UMaterialInstanceDynamic* Lens : Lenses)
         if (Lens) Lens->SetVectorParameterValue(TEXT("Color"),bTorch ? FLinearColor(1,.95,.6) : FLinearColor(.12,.12,.1));
-    Beam->SetVisibility(bTorch && Id == TEXT("flashlight"));
+    Beam->SetVisibility(!EventTeam && bTorch && Id == TEXT("flashlight"));
 }
 
 void AWalker::ApplyView()
@@ -665,6 +675,11 @@ void AWalker::UnPossessed()
     if (auto* PC = Cast<APlayerController>(Controller))
         if (auto* Sub = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PC->GetLocalPlayer()))
             if (Controls) Sub->RemoveMappingContext(Controls);
+    if (EventTeam && HasAuthority())
+    {
+        if (auto* Events = GetWorld()->GetGameState<AGoffEvents>()) Events->Leaving(this);
+        SetEventTeam(0);
+    }
     Super::UnPossessed();
 }
 
@@ -810,6 +825,7 @@ void AWalker::PawnClientRestart() { Super::PawnClientRestart(); ApplyPreferredOu
 
 void AWalker::ServerUse_Implementation()
 {
+    if (auto* Events = GetWorld()->GetGameState<AGoffEvents>(); Events && Events->Active()) return;
     // One click is one use: a held or repeated press must not get in and straight back out.
     const double Now = GetWorld()->GetTimeSeconds();
     if (bDowned || Now < NextUse) return;
@@ -854,10 +870,15 @@ void AWalker::Cycle(int32 Step)
     ServerSelect(((Inventory->GetSelected() + 1 + Step) % Ring + Ring) % Ring - 1);
 }
 
-void AWalker::ServerSelect_Implementation(int32 Slot) { Inventory->Select(Slot); }
+void AWalker::ServerSelect_Implementation(int32 Slot) { if (!EventTeam) Inventory->Select(Slot); }
 
 void AWalker::ServerPrimary_Implementation()
 {
+    if (auto* Events = GetWorld()->GetGameState<AGoffEvents>(); Events && Events->Active())
+    {
+        if (!bDowned && !bSeated) Events->Fire(this);
+        return;
+    }
     const FItemDef* Item = Inventory->Held();
     const double Now = GetWorld()->GetTimeSeconds();
     if (!Item || Now < NextSwing) return;
@@ -1174,6 +1195,7 @@ void AWalker::ApplyDowned()
 
 void AWalker::ResolveStrike()
 {
+    if (auto* Events = GetWorld()->GetGameState<AGoffEvents>(); Events && Events->Active()) return;
     const FItemDef* Item = Inventory->Held();
     if (!Item || Item->bLight) return;
     const FVector Start = GetPawnViewLocation();

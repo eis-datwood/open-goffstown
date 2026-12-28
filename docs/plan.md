@@ -1,5 +1,20 @@
 # Open Goffstown • Project plan
 
+## Server events (paintball prototype)
+
+Host a LAN game. With everyone on foot, open Escape > Server events > Start paintball. Two or more players are assigned alternately to Red and Blue where they stand. Use the primary action (default left click) to score one point per opposing hit. Friendly hits do nothing. The first team to five wins. The server checks aim, obstructions, range and cadence. These are instant traces with unlimited shots. Tune PaintballGoal, RangeMeters and ShotInterval in DefaultGame.ini before starting the server.
+
+Only the listen host has the window. One event runs at a time. Late arrivals wait on foot until the next round. Normal primary actions, pickups and boarding are suspended. The temporary marker replaces the held visual without changing the bag. Winning, host cancellation or losing the last member of a team clears the overlay and restores normal play.
+
+### Extending the system
+
+1. Move the first mode out of AGoffEvents into a server-owned rule object when adding the second. Keep the replicated game state responsible for event ID, phase, teams, objectives, score and result. Populate the host window from a registry of cooked data assets. Each definition chooses a rule class, player limits, team starts, temporary loadout, house access by stable house ID, lighting preset and victory conditions.
+2. Let trusted Blueprint rules handle round start, interaction, tag, objective, timeout, departure and finish on the server. Validate assets and spawn points before changing the world. Track prior values for every override. Restore them once on every ending path, including abort and travel. Replicate current overrides for joiners. Keep event items separate from persistent inventory.
+3. Replace the block marker with the supplied model. Identify grip, support hand, muzzle and optic sockets. Layer two-hand aiming and support-hand IK over standing, walking and crouch clips for each rig. Check first-person arms and remote poses. Add scoped aim with a reticle and reversible FOV, visible paint trajectories, impact splashes and hit feedback. Decide on elimination, respawns and spawn protection after playtesting.
+4. Add a replicated town clock with daylight, dusk and night presets controlling sun, sky, exposure and street lighting. Test indoor visibility and return to the previous clock after an event. Flashlight tag uses beam visibility and line of sight. Manhunt needs a hiding countdown and hunter roles. Capture the Flag needs bases, carrier state, drops and returns.
+
+Run tools/test-paintball.ps1 with the default rules and a built editor. Also test the window at 720p, blocked shots, friendly fire, rapid clicks, crouching, late join, disconnect, cancellation, repeat rounds and inventory restoration with a lit flashlight.
+
 ## Sport bike prototype
 
 Two single-seat bikes park beside the Q5 in the driveway at 62 Alene. Mount from either side. The bike uses a scaled Chaos buggy rig with four hidden suspension contacts for arcade stability and two visible wheels. The target is 2.5 times the buggy's flat-road maximum. Rollover below an up-vector Z of 0.3 ejects the rider with capped momentum, a capsule launch and a timed mesh tumble. The bike and rider recover independently. Test each outfit and check remote riders before release.
