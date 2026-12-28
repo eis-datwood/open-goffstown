@@ -690,7 +690,46 @@ void AWalker::SetupPlayerInputComponent(UInputComponent* Input)
     Bindings->BindAction(Action(EKeys::MouseScrollDown),ETriggerEvent::Started,this,&AWalker::ScrollWheel,1);
     Bindings->BindAction(Action(EKeys::PageUp),ETriggerEvent::Started,this,&AWalker::ZoomFollow,-1);
     Bindings->BindAction(Action(EKeys::PageDown),ETriggerEvent::Started,this,&AWalker::ZoomFollow,1);
+
+    // Controller. Left stick move, right stick look, A jump, B crouch, X interact, Y view,
+    // RT use item, LT aim, L3 run, bumpers change item, D-pad car shortcuts, Start menu.
+    Bindings->BindAction(Action(EKeys::Gamepad_LeftY),ETriggerEvent::Triggered,this,&AWalker::Axis,0);
+    Bindings->BindAction(Action(EKeys::Gamepad_LeftX),ETriggerEvent::Triggered,this,&AWalker::Axis,3);
+    Bindings->BindAction(Action(EKeys::Gamepad_RightX),ETriggerEvent::Triggered,this,&AWalker::Look,4);
+    Bindings->BindAction(Action(EKeys::Gamepad_RightY),ETriggerEvent::Triggered,this,&AWalker::Look,5);
+    auto* PadRun = Action(EKeys::Gamepad_LeftThumbstick);
+    Bindings->BindAction(PadRun,ETriggerEvent::Started,this,&AWalker::Run,true);
+    Bindings->BindAction(PadRun,ETriggerEvent::Completed,this,&AWalker::Run,false);
+    auto* PadDuck = Action(EKeys::Gamepad_FaceButton_Right);
+    Bindings->BindAction(PadDuck,ETriggerEvent::Started,this,&AWalker::Stoop,true);
+    Bindings->BindAction(PadDuck,ETriggerEvent::Completed,this,&AWalker::Stoop,false);
+    auto* PadJump = Action(EKeys::Gamepad_FaceButton_Bottom);
+    Bindings->BindAction(PadJump,ETriggerEvent::Started,this,&AWalker::Jump);
+    Bindings->BindAction(PadJump,ETriggerEvent::Completed,this,&AWalker::StopJumping);
+    Bindings->BindAction(Action(EKeys::Gamepad_RightTriggerAxis),ETriggerEvent::Started,this,&AWalker::ServerPrimary);
+    for (FKey Key : {EKeys::Gamepad_FaceButton_Left,EKeys::Gamepad_LeftTriggerAxis})
+    {
+        auto* PadUse = Action(Key);
+        Bindings->BindAction(PadUse,ETriggerEvent::Started,this,&AWalker::UseOrScope);
+        Bindings->BindAction(PadUse,ETriggerEvent::Completed,this,&AWalker::ReleaseScope);
+        Bindings->BindAction(PadUse,ETriggerEvent::Canceled,this,&AWalker::ReleaseScope);
+    }
+    Bindings->BindAction(Action(EKeys::Gamepad_FaceButton_Top),ETriggerEvent::Started,this,&AWalker::TogglePerspective);
+    Bindings->BindAction(Action(EKeys::Gamepad_Special_Right),ETriggerEvent::Started,this,&AWalker::OpenMenu);
+    Bindings->BindAction(Action(EKeys::Gamepad_LeftShoulder),ETriggerEvent::Started,this,&AWalker::ScrollWheel,-1);
+    Bindings->BindAction(Action(EKeys::Gamepad_RightShoulder),ETriggerEvent::Started,this,&AWalker::ScrollWheel,1);
+    Bindings->BindAction(Action(EKeys::Gamepad_DPad_Up),ETriggerEvent::Started,this,&AWalker::CarCommand,0);
+    Bindings->BindAction(Action(EKeys::Gamepad_DPad_Down),ETriggerEvent::Started,this,&AWalker::CarCommand,1);
+    Bindings->BindAction(Action(EKeys::Gamepad_DPad_Left),ETriggerEvent::Started,this,&AWalker::CarCommand,2);
+    Bindings->BindAction(Action(EKeys::Gamepad_DPad_Right),ETriggerEvent::Started,this,&AWalker::OpenCharacterMenu);
     Subsystem->AddMappingContext(Controls,0);
+}
+
+// A stick reports a held position, a mouse reports movement, so scale by frame time.
+void AWalker::Look(const FInputActionValue& Value,int32 Direction)
+{
+    constexpr float StickLookRate = 50.f;
+    Axis(FInputActionValue(Value.Get<float>()*StickLookRate*GetWorld()->GetDeltaSeconds()),Direction);
 }
 
 void AWalker::UnPossessed()
@@ -992,10 +1031,13 @@ void AWalker::SendDrive()
     const auto* GI = Cast<UGoffGameInstance>(GetGameInstance());
     const bool InMenu = GI && GI->IsMenuOpen();
     auto Down = [&](EBind A,FKey Alt) { return !InMenu && (PC->IsInputKeyDown(GoffSettings::Key(A)) || PC->IsInputKeyDown(Alt)); };
-    const float Gas = Down(EBind::Forward,EKeys::Up) ? 1.f : 0.f;
-    const float Brake = Down(EBind::Back,EKeys::Down) ? 1.f : 0.f;
-    const float Steer = (Down(EBind::Right,EKeys::Right) ? 1.f : 0.f) - (Down(EBind::Left,EKeys::Left) ? 1.f : 0.f);
-    const bool bHand = InMenu || PC->IsInputKeyDown(GoffSettings::Key(EBind::Jump));
+    // Controller values are rounded to tenths so a held stick does not send a message every frame.
+    auto Pad = [&](FKey Axis) { return InMenu ? 0.f : FMath::RoundToFloat(PC->GetInputAnalogKeyState(Axis)*10.f)/10.f; };
+    const float Gas = FMath::Max(Down(EBind::Forward,EKeys::Up) ? 1.f : 0.f,Pad(EKeys::Gamepad_RightTriggerAxis));
+    const float Brake = FMath::Max(Down(EBind::Back,EKeys::Down) ? 1.f : 0.f,Pad(EKeys::Gamepad_LeftTriggerAxis));
+    const float Steer = FMath::Clamp((Down(EBind::Right,EKeys::Right) ? 1.f : 0.f) - (Down(EBind::Left,EKeys::Left) ? 1.f : 0.f)
+        + Pad(EKeys::Gamepad_LeftX),-1.f,1.f);
+    const bool bHand = InMenu || PC->IsInputKeyDown(GoffSettings::Key(EBind::Jump)) || PC->IsInputKeyDown(EKeys::Gamepad_FaceButton_Bottom);
     const double Now = GetWorld()->GetTimeSeconds();
     if (Gas != SentGas || Brake != SentBrake || Steer != SentSteer || bHand != bSentHand || Now - SentAt > .5)
     {

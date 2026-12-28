@@ -139,6 +139,7 @@ private:
     void FlipLook();
     void OpenMenu();
     void Axis(const struct FInputActionValue& Value, int32 Direction);
+    void Look(const struct FInputActionValue& Value, int32 Direction);   // stick look, scaled by frame time
     void Run(bool Enabled);
     void Stoop(bool Down);
     void Choose(int32 Slot);

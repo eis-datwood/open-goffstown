@@ -16,7 +16,9 @@ public:
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     TArray<TPair<double,FString>> Messages;
     bool IsTyping() const { return ChatBox.IsValid(); }
+    bool ShowingPlayers() const { return bShowPlayers; }
 private:
+    bool bShowPlayers = false;
     bool bBackgroundBudget = false;
     void BackgroundBudget(bool Enable);
     void BeginChat();
@@ -44,5 +46,6 @@ private:
     void DrawNameTags();
     void DrawEventScoreboard();
     void DrawMapAndChat();
+    void DrawPlayerList();
     UPROPERTY(Transient) TObjectPtr<UTexture2D> TownMap;
 };
