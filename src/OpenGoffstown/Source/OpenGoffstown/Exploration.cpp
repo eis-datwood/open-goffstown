@@ -1,6 +1,5 @@
 #include "Exploration.h"
 #include "GoffEvents.h"
-#include "Components/PointLightComponent.h"
 #include "GoffNet.h"
 #include "GoffLan.h"
 #include "GoffMenu.h"
@@ -362,13 +361,6 @@ AWalker::AWalker(const FObjectInitializer& Init)
     Eyes = CreateDefaultSubobject<UCameraComponent>(TEXT("Eyes"));
     Eyes->SetupAttachment(Boom,USpringArmComponent::SocketName);
 
-    ShieldGlow=CreateDefaultSubobject<UPointLightComponent>(TEXT("PaintShield"));
-    ShieldGlow->SetupAttachment(GetRootComponent());
-    ShieldGlow->SetRelativeLocation(FVector(48,0,32));
-    ShieldGlow->SetCastShadows(false);
-    ShieldGlow->SetAttenuationRadius(165);
-    ShieldGlow->SetVisibility(false);
-
     Marker = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("PaintMarker"));
     Marker->SetupAttachment(GetRootComponent());
     Marker->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -580,6 +572,11 @@ void AWalker::ServerSetSkin_Implementation(uint8 Value)
 
 void AWalker::ApplyHeld()
 {
+    if (!EventTeam)
+    {
+        ReleaseScope();
+        ZoomIndex=0;
+    }
     RefreshHeld();
     ApplyView();
 }
@@ -639,6 +636,7 @@ void AWalker::ApplyView()
 
 void AWalker::SetupPlayerInputComponent(UInputComponent* Input)
 {
+    ReleaseScope();
     Super::SetupPlayerInputComponent(Input);
     auto* Player = CastChecked<APlayerController>(Controller)->GetLocalPlayer();
     auto* Subsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(Player);
@@ -673,7 +671,10 @@ void AWalker::SetupPlayerInputComponent(UInputComponent* Input)
     Bindings->BindAction(Leap,ETriggerEvent::Completed,this,&AWalker::StopJumping);
     // Left click uses the held item, right click interacts (doors, switches).
     Bindings->BindAction(Action(GoffSettings::Key(EBind::Primary)),ETriggerEvent::Started,this,&AWalker::ServerPrimary);
-    Bindings->BindAction(Action(GoffSettings::Key(EBind::Use)),ETriggerEvent::Started,this,&AWalker::ServerUse);
+    auto* Use = Action(GoffSettings::Key(EBind::Use));
+    Bindings->BindAction(Use,ETriggerEvent::Started,this,&AWalker::UseOrScope);
+    Bindings->BindAction(Use,ETriggerEvent::Completed,this,&AWalker::ReleaseScope);
+    Bindings->BindAction(Use,ETriggerEvent::Canceled,this,&AWalker::ReleaseScope);
     Bindings->BindAction(Action(GoffSettings::Key(EBind::View)),ETriggerEvent::Started,this,&AWalker::TogglePerspective);
     // Y flips the vertical mouse look, in case the sign is wrong for your mouse or settings.
     Bindings->BindAction(Action(EKeys::Escape),ETriggerEvent::Started,this,&AWalker::OpenMenu);
@@ -694,6 +695,7 @@ void AWalker::SetupPlayerInputComponent(UInputComponent* Input)
 
 void AWalker::UnPossessed()
 {
+    ReleaseScope();
     if (auto* PC = Cast<APlayerController>(Controller))
         if (auto* Sub = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PC->GetLocalPlayer()))
             if (Controls) Sub->RemoveMappingContext(Controls);
@@ -709,6 +711,7 @@ void AWalker::UnPossessed()
 void AWalker::Axis(const FInputActionValue& Value,int32 Direction)
 {
     float Amount = Value.Get<float>();
+    if (Direction>=4) Amount /= ScopePower();
     if (bDowned && Direction < 4) return;
     switch (Direction)
     {
@@ -723,6 +726,7 @@ void AWalker::Axis(const FInputActionValue& Value,int32 Direction)
 
 void AWalker::OpenMenu()
 {
+    ReleaseScope();
     if (auto* GI = Cast<UGoffGameInstance>(GetGameInstance())) GI->ShowMenu(true);
 }
 
@@ -735,6 +739,7 @@ void AWalker::FlipLook()
 
 void AWalker::TogglePerspective()
 {
+    if (bScoped) return;
     bThirdPerson = !bThirdPerson;
     if (bCarCam || bTumbling)
     {
@@ -755,8 +760,31 @@ void AWalker::ZoomFollow(int32 Step)
     Boom->TargetArmLength = Distance;
 }
 
+void AWalker::UseOrScope()
+{
+    if (!EventTeam) { ServerUse(); return; }
+    if (!IsLocallyControlled() || bSeated || bDowned || bBikeCrash) return;
+    bScoped=true;
+    GetMesh()->SetOwnerNoSee(true);
+    Marker->SetOwnerNoSee(true);
+}
+
+void AWalker::ReleaseScope()
+{
+    if (!bScoped) return;
+    bScoped=false;
+    GetMesh()->SetOwnerNoSee(false);
+    Marker->SetOwnerNoSee(false);
+}
+
 void AWalker::ScrollWheel(int32 Step)
 {
+    if (bScoped)
+    {
+        ZoomIndex=FMath::Clamp(ZoomIndex-Step,0,2);
+        return;
+    }
+    if (EventTeam && !bThirdPerson) return;
     if (bThirdPerson) ZoomFollow(Step);
     else if (!bSeated) Cycle(Step);
 }
@@ -989,6 +1017,15 @@ void AWalker::ServerDriveState_Implementation(float Gas,float Brake,float Steer,
 void AWalker::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 {
     Super::CalcCamera(DeltaTime,OutResult);
+    if (bScoped && Controller)
+    {
+        // Use the server shot origin and sight line, even when aiming from chase view.
+        OutResult.Location=GetPawnViewLocation();
+        OutResult.Rotation=Controller->GetControlRotation();
+        const float HalfAngle=FMath::DegreesToRadians(OutResult.FOV*.5f);
+        OutResult.FOV=FMath::RadiansToDegrees(2.f*FMath::Atan(FMath::Tan(HalfAngle)/ScopePower()));
+        return;
+    }
     if (bBikeCrash && Controller)
     {
         const FVector Center=GetActorLocation();
@@ -1013,22 +1050,34 @@ void AWalker::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 void AWalker::Tick(float Delta)
 {
     Super::Tick(Delta);
-    if (EventTeam && ProtectedUntil>0 && GetNetMode()!=NM_DedicatedServer)
+    const auto* State=EventTeam && ProtectedUntil>0 ? GetWorld()->GetGameState<AGoffEvents>() : nullptr;
+    const double Remaining=State ? ProtectedUntil-State->GetServerWorldTimeSeconds() : 0.;
+    if (Remaining>0 && GetNetMode()!=NM_DedicatedServer)
     {
-        const auto* State=GetWorld()->GetGameState<AGoffEvents>();
-        const double Remaining=State ? ProtectedUntil-State->GetServerWorldTimeSeconds() : 0.;
-        if (Remaining>0)
+        if (!ShieldGlow)
         {
-            if (!ShieldGlow->IsVisible())
+            static const TCHAR* Path=TEXT("/Game/OpenGoffstown/Environment/M_PaintShield.M_PaintShield");
+            if (auto* Base=LoadObject<UMaterialInterface>(nullptr,Path))
             {
-                ShieldGlow->SetLightColor(EventTeam==1 ? FLinearColor(1,.02f,.01f) : FLinearColor(.015f,.28f,1));
-                ShieldGlow->SetVisibility(true);
+                PriorOverlay=GetMesh()->GetOverlayMaterial();
+                ShieldGlow=UMaterialInstanceDynamic::Create(Base,this);
+                GetMesh()->SetOverlayMaterial(ShieldGlow);
             }
-            ShieldGlow->SetIntensity(700.f+550.f*FMath::Cos(Remaining*3*PI));
         }
-        else if (ShieldGlow->IsVisible()) ShieldGlow->SetVisibility(false);
+        if (ShieldGlow)
+        {
+            const float Pulse=.5f+.5f*FMath::Cos(Remaining*3*PI);
+            const FLinearColor Tint=EventTeam==1 ? FLinearColor(1,.008f,.002f) : FLinearColor(.002f,.085f,1);
+            ShieldGlow->SetVectorParameterValue(TEXT("Glow"),Tint*(.7f+1.85f*Pulse));
+            ShieldGlow->SetScalarParameterValue(TEXT("Pulse"),.50f+.44f*Pulse);
+        }
     }
-    else if (ShieldGlow->IsVisible()) ShieldGlow->SetVisibility(false);
+    else if (ShieldGlow)
+    {
+        GetMesh()->SetOverlayMaterial(PriorOverlay);
+        PriorOverlay=nullptr;
+        ShieldGlow=nullptr;
+    }
     if (bSeated && Cast<AGoffSportBike>(GetAttachParentActor()) && !IsHidden()) SetActorHiddenInGame(true);
     if (bBikeCrash && bDowned)
     {

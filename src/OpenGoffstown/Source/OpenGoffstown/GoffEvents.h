@@ -30,7 +30,7 @@ private:
     struct FBall
     {
         TWeakObjectPtr<AWalker> Shooter;
-        FVector Start, Velocity;
+        FVector Start, Velocity, VisualOffset;
         float Age, Duration;
         uint64 LaunchFrame;
         uint8 Team;
@@ -40,10 +40,10 @@ private:
     UFUNCTION(NetMulticast,Unreliable)
     void Launch(AWalker* Shooter,FVector_NetQuantize Start,FVector_NetQuantize10 Velocity,float Duration,uint8 Team);
     void ResolveImpact(const FHitResult& Hit,uint8 Team);
-    UPROPERTY(Config) float SpeedMeters = 70;
+    UPROPERTY(Config) float SpeedMeters = 160;
     UPROPERTY(Config) int32 PaintballGoal = 5;
     UPROPERTY(Config) float ShotInterval = .4f;
-    UPROPERTY(Config) float RangeMeters = 60;
+    UPROPERTY(Config) float RangeMeters = 180;
     TMap<TWeakObjectPtr<AWalker>,double> NextShot;
     UFUNCTION() void OnEventChanged();
     UFUNCTION(NetMulticast,Unreliable)

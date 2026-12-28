@@ -43,6 +43,39 @@
 #include "Materials/MaterialExpressionVectorParameter.h"
 #include "Materials/MaterialExpressionDecalLifetimeOpacity.h"
 
+#include "Materials/MaterialExpressionEyeAdaptationInverse.h"
+#include "Materials/MaterialExpressionScalarParameter.h"
+
+static bool BuildPaintShield()
+{
+    const FString Path=TEXT("/Game/OpenGoffstown/Environment/M_PaintShield");
+    const FString File=FPackageName::LongPackageNameToFilename(Path,TEXT(".uasset"));
+    UPackage* Package=CreatePackage(*Path);
+    UMaterial* Mat=FPaths::FileExists(File) ? LoadObject<UMaterial>(nullptr,*(Path+TEXT(".M_PaintShield"))) : nullptr;
+    if (Mat) UMaterialEditingLibrary::DeleteAllMaterialExpressions(Mat);
+    else Mat=NewObject<UMaterial>(Package,TEXT("M_PaintShield"),RF_Public|RF_Standalone);
+    Mat->BlendMode=BLEND_Translucent;
+    Mat->SetShadingModel(MSM_Unlit);
+    Mat->bUsedWithSkeletalMesh=true;
+    auto Node=[&]<class T>(int X,int Y){
+        return CastChecked<T>(UMaterialEditingLibrary::CreateMaterialExpression(Mat,T::StaticClass(),X,Y));
+    };
+    auto* Tint=Node.operator()<UMaterialExpressionVectorParameter>(-620,0);
+    Tint->ParameterName=TEXT("Glow");
+    Tint->DefaultValue=FLinearColor::Blue;
+    auto* Light=Node.operator()<UMaterialExpressionEyeAdaptationInverse>(-300,0);
+    Light->LightValueInput.Connect(0,Tint);
+    auto* Pulse=Node.operator()<UMaterialExpressionScalarParameter>(-300,240);
+    Pulse->ParameterName=TEXT("Pulse");
+    Pulse->DefaultValue=.5f;
+    UMaterialEditingLibrary::ConnectMaterialProperty(Light,TEXT(""),MP_EmissiveColor);
+    UMaterialEditingLibrary::ConnectMaterialProperty(Pulse,TEXT(""),MP_Opacity);
+    Mat->PostEditChange();
+    FSavePackageArgs Args;
+    Args.TopLevelFlags=RF_Public | RF_Standalone;
+    return UPackage::SavePackage(Package,Mat,*File,Args);
+}
+
 static bool BuildPaintSplatter()
 {
     const FString Path = TEXT("/Game/OpenGoffstown/Environment/M_PaintSplatter");
@@ -476,6 +509,7 @@ static FAutoConsoleCommand BuildGrassCommand(TEXT("Goff.BuildGrass"),
 
 int32 UAuroraMaterialCommandlet::Main(const FString& Params)
 {
+    if (FParse::Param(*Params,TEXT("ShieldOnly"))) return BuildPaintShield() ? 0 : 1;
     if (FParse::Param(*Params,TEXT("PaintOnly"))) return BuildPaintSplatter() ? 0 : 1;
     if (FParse::Param(*Params,TEXT("PolesOnly"))) return BuildPoleMaterials() ? 0 : 1;
     ReportTrees();

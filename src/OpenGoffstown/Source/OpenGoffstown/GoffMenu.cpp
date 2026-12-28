@@ -432,7 +432,7 @@ void UGoffGameInstance::Rebuild(bool bPause)
             FString (AGoffEvents::*Start)(APlayerController*);
         };
         static const FEventChoice Choices[] = {
-            {TEXT("Paintball"),TEXT("Paintball"),TEXT("2+ players on foot. Red starts at 62 Alene Lane and Blue at 54. Each opposing hit scores one point. Tagged players return to base with 5 seconds of protection."),
+            {TEXT("Paintball"),TEXT("Paintball"),TEXT("2+ players on foot. Red starts at 62 Alene Lane and Blue at 54. Each opposing hit scores one point. Tagged players return to base with 5 seconds of protection. Hold Interact (default right mouse) to aim. Scroll for 2x, 4x or 8x."),
              &AGoffEvents::StartPaintball}
         };
         Box->SetEnabled(false);

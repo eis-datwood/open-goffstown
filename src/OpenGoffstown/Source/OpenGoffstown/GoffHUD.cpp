@@ -34,26 +34,6 @@ void AGoffHUD::DrawNameTags()
         if (GetWorld()->LineTraceTestByChannel(Eye,Head,ECC_Visibility,Query)) continue;   // behind a wall or tree
         const FVector Screen = Project(Head);
         if (Screen.Z <= 0) continue;
-        const auto* State=GetWorld()->GetGameState<AGoffEvents>();
-        if (State && Other->EventTeam && Other->ProtectedUntil>State->GetServerWorldTimeSeconds())
-        {
-            const double Left=Other->ProtectedUntil-State->GetServerWorldTimeSeconds();
-            const FVector Feet=Project(Other->GetActorLocation()-FVector(0,0,Other->GetSimpleCollisionHalfHeight()));
-            if (Feet.Z>0)
-            {
-                const float Radius=FMath::Clamp(FMath::Abs(Feet.Y-Screen.Y)*.65,10.,double(Canvas->SizeY));
-                FLinearColor Color=Other->EventTeam==1 ? FLinearColor(1,.07f,.03f) : FLinearColor(.1f,.55f,1);
-                Color.A=.65f+.3f*FMath::Cos(Left*3*PI);
-                const FVector2D Center(Screen.X,(Feet.Y+Screen.Y)*.5);
-                for (int32 I=0;I<36;I++)
-                {
-                    const double A=I*PI/18+Left;
-                    const auto Point=[&](double Angle){return Center+FVector2D(.55*FMath::Cos(Angle),FMath::Sin(Angle))*Radius;};
-                    const auto From=Point(A),To=Point(A+.13);
-                    DrawLine(From.X,From.Y,To.X,To.Y,Color,3);
-                }
-            }
-        }
         const FString Name = FString(Other->EventTeam==1 ? TEXT("[Red] ") : Other->EventTeam==2 ? TEXT("[Blue] ") : TEXT("")) + Other->GetPlayerState()->GetPlayerName();
         float TW, TH;
         const float Scale = 2.0f;
@@ -122,9 +102,68 @@ void AGoffHUD::DrawEventScoreboard()
     }
 }
 
+void AGoffHUD::DrawScope(int32 Power)
+{
+    // Cache a circular aperture with a soft inner shadow and a narrow metal rim.
+    if (!ScopeMask)
+    {
+        constexpr int32 N=512;
+        ScopeMask=UTexture2D::CreateTransient(N,N,PF_B8G8R8A8);
+        auto& Data=ScopeMask->GetPlatformData()->Mips[0].BulkData;
+        auto* Pixels=static_cast<FColor*>(Data.Lock(LOCK_READ_WRITE));
+        for (int32 Y=0;Y<N;++Y)
+            for (int32 X=0;X<N;++X)
+            {
+                const float R=FVector2D(X+.5-N*.5,Y+.5-N*.5).Size()/(N*.5);
+                const uint8 A=FMath::RoundToInt(200.f*FMath::SmoothStep(.78f,.94f,R));
+                Pixels[Y*N+X]=R>.97f ? FColor::Black : R>.96f ? FColor(74,84,89) :
+                    R>.94f ? FColor(16,19,21) : FColor(0,0,0,A);
+            }
+        Data.Unlock();
+        ScopeMask->UpdateResource();
+    }
+    const float X=Canvas->SizeX*.5f,Y=Canvas->SizeY*.5f,R=FMath::Min(X,Y);
+    const FLinearColor Black=FLinearColor::Black;
+    if (X>R)
+    {
+        DrawRect(Black,0,0,X-R,2*Y);
+        DrawRect(Black,X+R,0,X-R,2*Y);
+    }
+    if (Y>R)
+    {
+        DrawRect(Black,0,0,2*X,Y-R);
+        DrawRect(Black,0,Y+R,2*X,Y-R);
+    }
+    DrawTexture(ScopeMask,X-R,Y-R,2*R,2*R,0,0,1,1);
+    for (float Sign : {-1.f,1.f})
+    {
+        DrawLine(X+Sign*5,Y,X+Sign*R*.94f,Y,Black,1.5f);
+        DrawLine(X,Y+Sign*5,X,Y+Sign*R*.94f,Black,1.5f);
+        DrawLine(X+Sign*R*.54f,Y,X+Sign*R*.94f,Y,Black,5);
+        for (int32 I=1;I<=5;++I)
+        {
+            const float D=Sign*I*R*.085f;
+            const float L=I%2 ? 4.f : 7.f;
+            DrawLine(X+D,Y-L,X+D,Y+L,Black,1.5f);
+            DrawLine(X-L,Y+D,X+L,Y+D,Black,1.5f);
+        }
+    }
+    DrawRect(Black,X-2.5f,Y-2.5f,5,5);
+    DrawRect(FLinearColor(1,.035f,.01f),X-1.5f,Y-1.5f,3,3);
+    DrawRect(Black,X+R*.21f,Y+R*.58f,54,28);
+    DrawText(FString::Printf(TEXT("%dx"),Power),FLinearColor::White,X+R*.21f+13,Y+R*.58f+3,GEngine->GetMediumFont(),1.2f);
+}
+
 void AGoffHUD::DrawHUD()
 {
     Super::DrawHUD();
+    if (auto* Player=Cast<AWalker>(GetOwningPawn()); Canvas && Player && Player->ScopePower()>1)
+    {
+        DrawScope(Player->ScopePower());
+        DrawMapAndChat();
+        DrawEventScoreboard();
+        return;
+    }
     DrawMapAndChat();
     DrawNameTags();
     DrawEventScoreboard();
@@ -260,6 +299,7 @@ void AGoffController::BeginChat()
     auto* GI = Cast<UGoffGameInstance>(GetGameInstance());
     auto* View = GetWorld()->GetGameViewport();
     if (!View || !GI || GI->IsMenuOpen() || IsTyping() || !IsLocalController()) return;
+    if (auto* Walker=Cast<AWalker>(GetPawn())) Walker->ReleaseScope();
     UpdateHint(FText::GetEmpty());
     TSharedPtr<SEditableTextBox> Edit;
     ChatBox = SNew(SBox).HAlign(HAlign_Left).VAlign(VAlign_Bottom).Padding(24,96)
@@ -521,6 +561,32 @@ void AGoffController::BeginPlay()
             if (State->Active() && State->Red+State->Blue==1 && ++Delay<=11)
             {
                 if (Delay==2 && HasAuthority()) State->Fire(Me);
+                if (Delay==5)
+                {
+                    if (!HasAuthority()) Me->TogglePerspective();
+                    Me->UseOrScope();
+                    bool OK=Me->ScopePower()==2;
+                    Me->ScrollWheel(-1);
+                    OK &= Me->ScopePower()==4;
+                    Me->ScrollWheel(-1);
+                    Me->ScrollWheel(-1);
+                    OK &= Me->ScopePower()==8;
+                    Me->ScrollWheel(1);
+                    FMinimalViewInfo POV;
+                    Me->CalcCamera(0,POV);
+                    OK &= Me->ScopePower()==4 && POV.Location.Equals(Me->GetPawnViewLocation(),.1) &&
+                        POV.Rotation.Equals(GetControlRotation(),.1) && FMath::IsNearlyEqual(POV.FOV,28.0725f,.1f);
+                    UE_LOG(LogTemp,Display,TEXT("PaintScope zoom=%d fov=%.2f"),OK,POV.FOV);
+                }
+                if (Delay==8)
+                {
+                    Me->ReleaseScope();
+                    FMinimalViewInfo POV;
+                    Me->CalcCamera(0,POV);
+                    const bool OK=Me->ScopePower()==1 && Me->IsChasing()==!HasAuthority() && POV.FOV>80;
+                    UE_LOG(LogTemp,Display,TEXT("PaintScope restore=%d"),OK);
+                    if (!HasAuthority()) Me->TogglePerspective();
+                }
                 if (Delay==4 || Delay==10)
                     for (TActorIterator<AWalker> It(GetWorld()); It; ++It)
                         if (It->EventTeam==2)
@@ -529,6 +595,8 @@ void AGoffController::BeginPlay()
                 FString Capture;
                 if (Delay==4 && FParse::Value(FCommandLine::Get(),TEXT("PaintCapture="),Capture))
                     FScreenshotRequest::RequestScreenshot(Capture,false,false);
+                if (Delay==6 && FParse::Value(FCommandLine::Get(),TEXT("PaintCapture="),Capture))
+                    FScreenshotRequest::RequestScreenshot(Capture.Replace(TEXT(".png"),TEXT("-scope.png")),false,false);
                 UE_LOG(LogTemp,Display,TEXT("PaintWear step=%d marks=%d"),Delay,State->LiveMarks());
                 return;
             }

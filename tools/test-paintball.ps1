@@ -19,7 +19,9 @@ if (!$server.WaitForExit(85000)) { throw "Host timeout. See $logs" }
 
 foreach ($role in 'Host','Guest') {
     $log=Get-Content "$logs/Paint$role.log" -Raw
-    if ($log -notmatch 'PaintProtection step=4 active=1 base=1' -or
+    if ($log -notmatch 'PaintScope zoom=1' -or
+        $log -notmatch 'PaintScope restore=1' -or
+        $log -notmatch 'PaintProtection step=4 active=1 base=1' -or
         $log -notmatch 'PaintProtection step=10 active=0 base=1' -or
         $log -notmatch 'PaintWear step=1 marks=[1-9]' -or
         $log -notmatch 'PaintWear step=11 marks=0' -or

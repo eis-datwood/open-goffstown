@@ -39,6 +39,8 @@ class AGoffHUD : public AHUD
 public:
     virtual void DrawHUD() override;
 private:
+    void DrawScope(int32 Power);
+    UPROPERTY(Transient) TObjectPtr<UTexture2D> ScopeMask;
     void DrawNameTags();
     void DrawEventScoreboard();
     void DrawMapAndChat();

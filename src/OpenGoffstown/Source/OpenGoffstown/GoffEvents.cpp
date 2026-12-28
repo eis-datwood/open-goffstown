@@ -6,6 +6,7 @@
 #include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/DecalComponent.h"
+#include "Components/LineBatchComponent.h"
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "EngineUtils.h"
@@ -133,7 +134,7 @@ void AGoffEvents::Fire(AWalker* Shooter)
     double& Next = NextShot.FindOrAdd(Shooter);
     if (Now < Next) return;
     Next = Now + FMath::Clamp(ShotInterval,.1f,5.f);
-    const float Speed=FMath::Clamp(SpeedMeters,20.f,120.f);
+    const float Speed=FMath::Clamp(SpeedMeters,20.f,200.f);
     Launch(Shooter,Shooter->GetPawnViewLocation(),Shooter->GetBaseAimRotation().Vector()*Speed*100,
         FMath::Clamp(RangeMeters,1.f,200.f)/Speed,Shooter->EventTeam);
 }
@@ -149,7 +150,11 @@ void AGoffEvents::Launch_Implementation(AWalker* Shooter,FVector_NetQuantize Sta
 {
     if (!Active() || !Shooter) return;
     FBall& Ball=Balls.AddDefaulted_GetRef();
-    Ball={Shooter,Start,Velocity,0.f,Duration,GFrameCounter,Team,nullptr};
+    // Bring the visible shot from the barrel onto the sight line over the first 12 m.
+    // Keep collision on the same authoritative path in both camera modes.
+    const FVector Offset=Shooter->ScopePower()>1 ? FVector::ZeroVector :
+        Velocity.Rotation().RotateVector(FVector(0,10,-15));
+    Ball={Shooter,Start,Velocity,Offset,0.f,Duration,GFrameCounter,Team,nullptr};
     if (GetNetMode()!=NM_DedicatedServer)
     {
         UMaterialInstanceDynamic* Tint=nullptr;
@@ -174,7 +179,7 @@ void AGoffEvents::Tick(float Delta)
         FBall& Ball=Balls[I];
         if (Ball.LaunchFrame==GFrameCounter) continue;
         const auto Position=[&](float Time){
-            return Ball.Start+Ball.Velocity*Time+FVector(0,0,-490.*Time*Time);
+            return Ball.Start+Ball.Velocity*Time+FVector(0,0,-490.*.32*Time*Time);
         };
         const FVector Start=Position(Ball.Age);
         Ball.Age=FMath::Min(Ball.Duration,Ball.Age+Delta);
@@ -189,7 +194,27 @@ void AGoffEvents::Tick(float Delta)
             FCollisionObjectQueryParams(ECC_Pawn),Query)) Hit=Pawn;
         if (!Hit.bBlockingHit && Ball.Age<Ball.Duration && Ball.Shooter.IsValid())
         {
-            if (Ball.Visual.IsValid()) Ball.Visual->SetWorldLocation(End);
+            if (Ball.Visual.IsValid())
+            {
+                const auto VisualPosition=[&](float Time){
+                    return Position(Time)+Ball.VisualOffset*FMath::Max(0.,1.-Ball.Velocity.Size()*Time/1200.);
+                };
+                const FVector Tip=VisualPosition(Ball.Age);
+                Ball.Visual->SetWorldLocation(Tip);
+                // A short, depth-tested wake. Render only the last 8 ms of actual flight.
+                if (auto* Lines=GetWorld()->GetLineBatcher(UWorld::ELineBatcherType::World))
+                {
+                    const FLinearColor Color=Ball.Team==1 ? FLinearColor(1,.12f,.06f) : FLinearColor(.08f,.48f,1);
+                    FVector Head=Tip;
+                    for (int32 Segment=1; Segment<=4; ++Segment)
+                    {
+                        const FVector Tail=VisualPosition(FMath::Max(0.f,Ball.Age-.002f*Segment));
+                        const float Fade=(5-Segment)*.2f;
+                        Lines->DrawLine(Tail,Head,Color*Fade,SDPG_World,.5f+Fade,0.f);
+                        Head=Tail;
+                    }
+                }
+            }
             continue;
         }
         if (Ball.Visual.IsValid()) Ball.Visual->DestroyComponent();

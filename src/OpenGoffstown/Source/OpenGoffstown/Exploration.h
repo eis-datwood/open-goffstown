@@ -45,7 +45,8 @@ public:
     friend class UWalkerMesh;
     UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> Marker;
     UPROPERTY(ReplicatedUsing=ApplyHeld) uint8 EventTeam = 0;
-    UPROPERTY() TObjectPtr<class UPointLightComponent> ShieldGlow;
+    UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> ShieldGlow;
+    UPROPERTY(Transient) TObjectPtr<class UMaterialInterface> PriorOverlay;
     UPROPERTY(Replicated) double ProtectedUntil = 0;
     void SetEventTeam(uint8 Team) { ProtectedUntil=0; EventTeam = Team; ApplyHeld(); ForceNetUpdate(); }
     virtual void CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult) override;
@@ -85,6 +86,8 @@ public:
     void RefreshControls() { if (InputComponent) SetupPlayerInputComponent(InputComponent); }
     // Ignore the use key for a moment: the click that got you out of a car must not also get you back in.
     UFUNCTION(Server,Reliable,BlueprintCallable) void ServerUse();
+    int32 ScopePower() const { return bScoped ? (2 << ZoomIndex) : 1; }
+    void ReleaseScope();
     uint8 RiderSkin() const { return Skin; }
     bool IsChasing() const { return bThirdPerson; }
     void EjectBike(FVector Velocity);
@@ -128,6 +131,10 @@ private:
 
     void TogglePerspective();
     void ZoomFollow(int32 Step);
+    friend class AGoffController;
+    void UseOrScope();
+    bool bScoped = false;
+    int32 ZoomIndex = 0;
     void ScrollWheel(int32 Step);
     void FlipLook();
     void OpenMenu();
