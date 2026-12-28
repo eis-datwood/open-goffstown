@@ -398,7 +398,7 @@ void AGoffController::BeginPlay()
     if (IsLocalController() && FParse::Param(FCommandLine::Get(),TEXT("CheckPaintball")))
     {
         FTimerHandle Check;
-        GetWorldTimerManager().SetTimer(Check,FTimerDelegate::CreateWeakLambda(this,[this,Started=false]() mutable
+        GetWorldTimerManager().SetTimer(Check,FTimerDelegate::CreateWeakLambda(this,[this,Started=false,Delay=0]() mutable
         {
             auto* State = GetWorld()->GetGameState<AGoffEvents>();
             auto* Me = Cast<AWalker>(GetPawn());
@@ -409,6 +409,11 @@ void AGoffController::BeginPlay()
                 Started = true;
                 return;
             }
+            if (State->Active() && State->Red+State->Blue==1 && ++Delay<=11)
+            {
+                UE_LOG(LogTemp,Display,TEXT("PaintWear step=%d marks=%d"),Delay,State->LiveMarks());
+                return;
+            }
             if (HasAuthority() && State->Active())
                 for (TActorIterator<AWalker> It(GetWorld()); It; ++It)
                     if (It->EventTeam && *It != Me)
@@ -417,6 +422,7 @@ void AGoffController::BeginPlay()
                         State->Fire(Me);
                         break;
                     }
+            if (!State->Active() && State->LiveMarks()) UE_LOG(LogTemp,Error,TEXT("Paint cleanup failed"));
             UE_LOG(LogTemp,Display,TEXT("PaintCheck team=%d live=%d score=%d result=%s"),
                 Me->EventTeam,State->Active(),State->Red+State->Blue,*State->Result);
         }),.65f,true);

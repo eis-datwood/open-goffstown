@@ -17,7 +17,8 @@ public:
     void Cancel(APlayerController* Host);
     void Fire(AWalker* Shooter);
     void Leaving(AWalker* Walker);
-    UPROPERTY(Replicated) FName EventId;
+    UPROPERTY(ReplicatedUsing=OnEventChanged) FName EventId;
+    int32 LiveMarks() const;
     UPROPERTY(Replicated) int32 Red = 0;
     UPROPERTY(Replicated) int32 Blue = 0;
     UPROPERTY(Replicated) int32 Goal = 0;
@@ -28,5 +29,10 @@ private:
     UPROPERTY(Config) float ShotInterval = .4f;
     UPROPERTY(Config) float RangeMeters = 60;
     TMap<TWeakObjectPtr<AWalker>,double> NextShot;
+    UFUNCTION() void OnEventChanged();
+    UFUNCTION(NetMulticast,Unreliable)
+    void PaintImpact(AActor* MovingTarget,FVector_NetQuantize Point,FVector_NetQuantizeNormal Normal,uint8 Team);
+    TArray<TWeakObjectPtr<class UDecalComponent>> Marks;
+    UPROPERTY(Transient) TObjectPtr<class UMaterialInterface> PaintMaterial;
     void Finish(const FString& Message);
 };
