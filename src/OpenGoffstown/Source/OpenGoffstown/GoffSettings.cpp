@@ -12,6 +12,7 @@
 namespace GoffSettings
 {
     FVector2D MapPosition(1,0);
+    FString PreferredName;
     FString OutfitId = TEXT("manny-classic");
     bool bInvertLook = false;
     bool bAlwaysRun = true;
@@ -152,6 +153,8 @@ namespace GoffSettings
         Config.GetInt(TEXT("HUD"),TEXT("MapX"),X);
         Config.GetInt(TEXT("HUD"),TEXT("MapY"),Y);
         MapPosition=FVector2D(FMath::Clamp(X,0,10000),FMath::Clamp(Y,0,10000))/10000.;
+        PreferredName.Reset();
+        Config.GetString(TEXT("Player"),TEXT("PreferredName"),PreferredName);
         Config.GetString(TEXT("Character"),TEXT("Outfit"),OutfitId);
         for (int32 I=0;I<(int32)EBind::Count;++I)
         {
@@ -161,11 +164,12 @@ namespace GoffSettings
         if (Migrate) Save();
     }
 
-    void Save()
+    bool Save()
     {
         FConfigFile Config;
         Config.SetString(TEXT("HUD"),TEXT("MapX"),*FString::FromInt(FMath::RoundToInt(MapPosition.X*10000)));
         Config.SetString(TEXT("HUD"),TEXT("MapY"),*FString::FromInt(FMath::RoundToInt(MapPosition.Y*10000)));
+        Config.SetString(TEXT("Player"),TEXT("PreferredName"),*PreferredName);
         Config.SetString(TEXT("Character"),TEXT("Outfit"),*OutfitId);
         Config.SetString(TEXT("Controls"),TEXT("InvertLook"),bInvertLook ? TEXT("True") : TEXT("False"));
         Config.SetString(TEXT("Controls"),TEXT("AlwaysRun"),bAlwaysRun ? TEXT("True") : TEXT("False"));
@@ -176,6 +180,8 @@ namespace GoffSettings
             if (bHaveCustom) Config.SetString(TEXT("Custom"),O.Name,*FString::FromInt(Custom.*O.Field));
         }
         IFileManager::Get().MakeDirectory(*FPaths::GetPath(File()),true);
-        if (!Config.Write(File())) UE_LOG(LogTemp,Warning,TEXT("Could not save player preferences"));
+        if (Config.Write(File())) return true;
+        UE_LOG(LogTemp,Warning,TEXT("Could not save player preferences"));
+        return false;
     }
 }

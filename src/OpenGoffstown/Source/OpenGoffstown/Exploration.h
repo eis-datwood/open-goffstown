@@ -11,6 +11,7 @@ class AExplorationMode : public AGameModeBase
     GENERATED_BODY()
 public:
     AExplorationMode();
+    virtual void ChangeName(AController* Other,const FString& Name,bool bRename) override;
     virtual void StartPlay() override;
     virtual void PreLogin(const FString& Options,const FString& Address,const FUniqueNetIdRepl& UniqueId,FString& ErrorMessage) override;
     virtual void PostLogin(APlayerController* NewPlayer) override;

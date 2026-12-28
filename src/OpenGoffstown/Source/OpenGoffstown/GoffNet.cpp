@@ -1,4 +1,5 @@
 #include "GoffNet.h"
+#include "GoffSettings.h"
 #include "Engine/Engine.h"
 #include "Engine/NetConnection.h"
 #include "Engine/World.h"
@@ -29,13 +30,27 @@ DEFINE_LOG_CATEGORY_STATIC(LogGoffAdmin,Log,All);
 
 FString GoffVersion() { return TEXT(GOFF_VERSION); }
 
-static FString& LocalName()
+// GameModeBase reads at most 20 characters from the login URL.
+static bool ValidName(const FString& Name)
 {
-    static FString Name;
-    if (Name.IsEmpty() && !FParse::Value(FCommandLine::Get(),TEXT("PlayerName="),Name))
-        Name = FString::Printf(TEXT("Player%04d"),FMath::RandRange(0,9999));
-    Name = Name.Left(24).Replace(TEXT(" "),TEXT("_"));
-    return Name;
+    if (Name.IsEmpty() || Name.Len()>20) return false;
+    for (TCHAR C : Name)
+        if (!FChar::IsAlnum(C) || C>127)
+            if (C!='_' && C!='-') return false;
+    return true;
+}
+
+static FString LocalName()
+{
+    if (ValidName(GoffSettings::PreferredName)) return GoffSettings::PreferredName;
+    static const FString Fallback = []
+    {
+        FString Name;
+        FParse::Value(FCommandLine::Get(),TEXT("PlayerName="),Name);
+        Name = Name.Left(20).Replace(TEXT(" "),TEXT("_"));
+        return ValidName(Name) ? Name : FString::Printf(TEXT("Player%04d"),FMath::RandRange(0,9999));
+    }();
+    return Fallback;
 }
 
 FString UGoffLocalPlayer::GetGameLoginOptions() const
@@ -152,6 +167,33 @@ namespace
 
 namespace GoffNet
 {
+    bool CanRename(const FString& Name)
+    {
+        return ValidName(Name) && !IsBanned(TEXT("name"),Name);
+    }
+
+    bool SavePlayerName(FString Name,FString& Message,APlayerController* PC)
+    {
+        Name.TrimStartAndEndInline();
+        Name.ReplaceInline(TEXT(" "),TEXT("_"));
+        if (!ValidName(Name))
+        {
+            Message = TEXT("Use 1-20 letters (A-Z), numbers, _ or -");
+            return false;
+        }
+        const FString Previous = GoffSettings::PreferredName;
+        GoffSettings::PreferredName = Name;
+        if (!GoffSettings::Save())
+        {
+            GoffSettings::PreferredName = Previous;
+            Message = TEXT("Could not write settings.ini.");
+            return false;
+        }
+        if (PC && PC->PlayerState) PC->SetName(Name);
+        Message = TEXT("Saved locally as ") + Name;
+        return true;
+    }
+
     FString LocalPlayerName() { return LocalName(); }
     bool IsHeadlessHost() { return IsRunningDedicatedServer() || FParse::Param(FCommandLine::Get(),TEXT("goffserver")); }
 
@@ -184,3 +226,23 @@ namespace GoffNet
         UE_LOG(LogGoffAdmin,Display,TEXT("Open Goffstown server %s. Type 'help' for admin commands."),*GoffVersion());
     }
 }
+
+#if WITH_EDITOR
+// Exercise the same save and login paths across separate game processes.
+static FAutoConsoleCommandWithWorldAndArgs CheckPreferredName(
+    TEXT("GoffCheckPreferredName"),TEXT("Check isolated player preferences"),
+    FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args,UWorld* World)
+    {
+        FString Path;
+        if (!World || !FParse::Value(FCommandLine::Get(),TEXT("GoffPreferences="),Path) || FPaths::IsRelative(Path)) return;
+        auto* PC = World->GetFirstPlayerController();
+        if (!PC || !PC->PlayerState) return;
+        FString Message;
+        if (Args.Num() && !GoffNet::SavePlayerName(Args[0],Message,PC)) return;
+        const FString Name = GoffNet::LocalPlayerName();
+        if (GoffNet::SavePlayerName(TEXT("?Name=Bad"),Message,PC) || GoffNet::SavePlayerName(TEXT("  "),Message,PC)) return;
+        if (PC->PlayerState->GetPlayerName()==Name && PC->GetLocalPlayer() &&
+            PC->GetLocalPlayer()->GetGameLoginOptions().EndsWith(TEXT("?Name=")+Name))
+            UE_LOG(LogTemp,Display,TEXT("PreferredNameCheck passed %s"),*Name);
+    }));
+#endif
