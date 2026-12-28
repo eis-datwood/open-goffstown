@@ -1,4 +1,5 @@
 #include "Exploration.h"
+#include "GoffEvents.h"
 #include "GoffNet.h"
 #include "GoffLan.h"
 #include "GoffMenu.h"
@@ -38,9 +39,15 @@
 
 AExplorationMode::AExplorationMode()
 {
+    GameStateClass = AGoffEvents::StaticClass();
     DefaultPawnClass = AWalker::StaticClass();
     PlayerControllerClass = AGoffController::StaticClass();
     HUDClass = AGoffHUD::StaticClass();
+}
+
+void AExplorationMode::ChangeName(AController* Other,const FString& Name,bool bRename)
+{
+    if (!bRename || GoffNet::CanRename(Name)) Super::ChangeName(Other,Name,bRename);
 }
 
 void AExplorationMode::PreLogin(const FString& Options,const FString& Address,const FUniqueNetIdRepl& UniqueId,FString& ErrorMessage)
@@ -337,7 +344,8 @@ void GoffSmashEffect(UWorld* World,const FBox& Box,UMaterialInterface* Paint,con
     ScatterDebris(World,Box,Paint,Point,Direction,Power);
 }
 
-AWalker::AWalker()
+AWalker::AWalker(const FObjectInitializer& Init)
+    : Super(Init.SetDefaultSubobjectClass<UWalkerMesh>(ACharacter::MeshComponentName))
 {
     PrimaryActorTick.bCanEverTick = true;
     GetCapsuleComponent()->InitCapsuleSize(32,84);
@@ -352,6 +360,14 @@ AWalker::AWalker()
     Boom->ProbeSize = 12;
     Eyes = CreateDefaultSubobject<UCameraComponent>(TEXT("Eyes"));
     Eyes->SetupAttachment(Boom,USpringArmComponent::SocketName);
+
+    Marker = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("PaintMarker"));
+    Marker->SetupAttachment(GetRootComponent());
+    Marker->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Marker->SetCastShadow(false);
+    Marker->SetVisibility(false);
+    static ConstructorHelpers::FObjectFinder<UStaticMesh> Rifle(TEXT("/Game/OpenGoffstown/PrivateM4/SM_ClassicM4.SM_ClassicM4"));
+    if (Rifle.Succeeded()) Marker->SetStaticMesh(Rifle.Object);
 
     Inventory = CreateDefaultSubobject<UInventoryComponent>(TEXT("Inventory"));
 
@@ -404,6 +420,8 @@ void AWalker::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeP
     DOREPLIFETIME(AWalker,bTorch);
     DOREPLIFETIME(AWalker,bDowned);
     DOREPLIFETIME(AWalker,bBikeCrash);
+    DOREPLIFETIME(AWalker,EventTeam);
+    DOREPLIFETIME(AWalker,ProtectedUntil);
     DOREPLIFETIME(AWalker,bSeated);
 }
 
@@ -554,6 +572,11 @@ void AWalker::ServerSetSkin_Implementation(uint8 Value)
 
 void AWalker::ApplyHeld()
 {
+    if (!EventTeam)
+    {
+        ReleaseScope();
+        ZoomIndex=0;
+    }
     RefreshHeld();
     ApplyView();
 }
@@ -565,6 +588,12 @@ void AWalker::RefreshHeld()
     HeldParts.Reset(); ViewParts.Reset(); Lenses.Reset();
     const FName Id = Inventory->GetHeldId();
     TArray<FItemPart> Parts;
+    if (Marker) Marker->SetVisibility(EventTeam != 0);
+    if (EventTeam)
+    {
+        Beam->SetVisibility(false);
+        return;
+    }
     ItemParts(Id,Parts);
     auto* Paint = LoadObject<UMaterialInterface>(nullptr,PaintPath);
     for (int32 Copy=0;Copy<2;++Copy)
@@ -580,7 +609,7 @@ void AWalker::RefreshHeld()
         }
     for (UMaterialInstanceDynamic* Lens : Lenses)
         if (Lens) Lens->SetVectorParameterValue(TEXT("Color"),bTorch ? FLinearColor(1,.95,.6) : FLinearColor(.12,.12,.1));
-    Beam->SetVisibility(bTorch && Id == TEXT("flashlight"));
+    Beam->SetVisibility(!EventTeam && bTorch && Id == TEXT("flashlight"));
 }
 
 void AWalker::ApplyView()
@@ -607,6 +636,7 @@ void AWalker::ApplyView()
 
 void AWalker::SetupPlayerInputComponent(UInputComponent* Input)
 {
+    ReleaseScope();
     Super::SetupPlayerInputComponent(Input);
     auto* Player = CastChecked<APlayerController>(Controller)->GetLocalPlayer();
     auto* Subsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(Player);
@@ -641,7 +671,10 @@ void AWalker::SetupPlayerInputComponent(UInputComponent* Input)
     Bindings->BindAction(Leap,ETriggerEvent::Completed,this,&AWalker::StopJumping);
     // Left click uses the held item, right click interacts (doors, switches).
     Bindings->BindAction(Action(GoffSettings::Key(EBind::Primary)),ETriggerEvent::Started,this,&AWalker::ServerPrimary);
-    Bindings->BindAction(Action(GoffSettings::Key(EBind::Use)),ETriggerEvent::Started,this,&AWalker::ServerUse);
+    auto* Use = Action(GoffSettings::Key(EBind::Use));
+    Bindings->BindAction(Use,ETriggerEvent::Started,this,&AWalker::UseOrScope);
+    Bindings->BindAction(Use,ETriggerEvent::Completed,this,&AWalker::ReleaseScope);
+    Bindings->BindAction(Use,ETriggerEvent::Canceled,this,&AWalker::ReleaseScope);
     Bindings->BindAction(Action(GoffSettings::Key(EBind::View)),ETriggerEvent::Started,this,&AWalker::TogglePerspective);
     // Y flips the vertical mouse look, in case the sign is wrong for your mouse or settings.
     Bindings->BindAction(Action(EKeys::Escape),ETriggerEvent::Started,this,&AWalker::OpenMenu);
@@ -662,9 +695,15 @@ void AWalker::SetupPlayerInputComponent(UInputComponent* Input)
 
 void AWalker::UnPossessed()
 {
+    ReleaseScope();
     if (auto* PC = Cast<APlayerController>(Controller))
         if (auto* Sub = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PC->GetLocalPlayer()))
             if (Controls) Sub->RemoveMappingContext(Controls);
+    if (EventTeam && HasAuthority())
+    {
+        if (auto* Events = GetWorld()->GetGameState<AGoffEvents>()) Events->Leaving(this);
+        SetEventTeam(0);
+    }
     Super::UnPossessed();
 }
 
@@ -672,6 +711,7 @@ void AWalker::UnPossessed()
 void AWalker::Axis(const FInputActionValue& Value,int32 Direction)
 {
     float Amount = Value.Get<float>();
+    if (Direction>=4) Amount /= ScopePower();
     if (bDowned && Direction < 4) return;
     switch (Direction)
     {
@@ -686,6 +726,7 @@ void AWalker::Axis(const FInputActionValue& Value,int32 Direction)
 
 void AWalker::OpenMenu()
 {
+    ReleaseScope();
     if (auto* GI = Cast<UGoffGameInstance>(GetGameInstance())) GI->ShowMenu(true);
 }
 
@@ -698,6 +739,7 @@ void AWalker::FlipLook()
 
 void AWalker::TogglePerspective()
 {
+    if (bScoped) return;
     bThirdPerson = !bThirdPerson;
     if (bCarCam || bTumbling)
     {
@@ -718,8 +760,31 @@ void AWalker::ZoomFollow(int32 Step)
     Boom->TargetArmLength = Distance;
 }
 
+void AWalker::UseOrScope()
+{
+    if (!EventTeam) { ServerUse(); return; }
+    if (!IsLocallyControlled() || bSeated || bDowned || bBikeCrash) return;
+    bScoped=true;
+    GetMesh()->SetOwnerNoSee(true);
+    Marker->SetOwnerNoSee(true);
+}
+
+void AWalker::ReleaseScope()
+{
+    if (!bScoped) return;
+    bScoped=false;
+    GetMesh()->SetOwnerNoSee(false);
+    Marker->SetOwnerNoSee(false);
+}
+
 void AWalker::ScrollWheel(int32 Step)
 {
+    if (bScoped)
+    {
+        ZoomIndex=FMath::Clamp(ZoomIndex-Step,0,2);
+        return;
+    }
+    if (EventTeam && !bThirdPerson) return;
     if (bThirdPerson) ZoomFollow(Step);
     else if (!bSeated) Cycle(Step);
 }
@@ -810,6 +875,7 @@ void AWalker::PawnClientRestart() { Super::PawnClientRestart(); ApplyPreferredOu
 
 void AWalker::ServerUse_Implementation()
 {
+    if (auto* Events = GetWorld()->GetGameState<AGoffEvents>(); Events && Events->Active()) return;
     // One click is one use: a held or repeated press must not get in and straight back out.
     const double Now = GetWorld()->GetTimeSeconds();
     if (bDowned || Now < NextUse) return;
@@ -854,10 +920,15 @@ void AWalker::Cycle(int32 Step)
     ServerSelect(((Inventory->GetSelected() + 1 + Step) % Ring + Ring) % Ring - 1);
 }
 
-void AWalker::ServerSelect_Implementation(int32 Slot) { Inventory->Select(Slot); }
+void AWalker::ServerSelect_Implementation(int32 Slot) { if (!EventTeam) Inventory->Select(Slot); }
 
 void AWalker::ServerPrimary_Implementation()
 {
+    if (auto* Events = GetWorld()->GetGameState<AGoffEvents>(); Events && Events->Active())
+    {
+        if (!bDowned && !bSeated) Events->Fire(this);
+        return;
+    }
     const FItemDef* Item = Inventory->Held();
     const double Now = GetWorld()->GetTimeSeconds();
     if (!Item || Now < NextSwing) return;
@@ -946,6 +1017,15 @@ void AWalker::ServerDriveState_Implementation(float Gas,float Brake,float Steer,
 void AWalker::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 {
     Super::CalcCamera(DeltaTime,OutResult);
+    if (bScoped && Controller)
+    {
+        // Use the server shot origin and sight line, even when aiming from chase view.
+        OutResult.Location=GetPawnViewLocation();
+        OutResult.Rotation=Controller->GetControlRotation();
+        const float HalfAngle=FMath::DegreesToRadians(OutResult.FOV*.5f);
+        OutResult.FOV=FMath::RadiansToDegrees(2.f*FMath::Atan(FMath::Tan(HalfAngle)/ScopePower()));
+        return;
+    }
     if (bBikeCrash && Controller)
     {
         const FVector Center=GetActorLocation();
@@ -970,6 +1050,34 @@ void AWalker::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 void AWalker::Tick(float Delta)
 {
     Super::Tick(Delta);
+    const auto* State=EventTeam && ProtectedUntil>0 ? GetWorld()->GetGameState<AGoffEvents>() : nullptr;
+    const double Remaining=State ? ProtectedUntil-State->GetServerWorldTimeSeconds() : 0.;
+    if (Remaining>0 && GetNetMode()!=NM_DedicatedServer)
+    {
+        if (!ShieldGlow)
+        {
+            static const TCHAR* Path=TEXT("/Game/OpenGoffstown/Environment/M_PaintShield.M_PaintShield");
+            if (auto* Base=LoadObject<UMaterialInterface>(nullptr,Path))
+            {
+                PriorOverlay=GetMesh()->GetOverlayMaterial();
+                ShieldGlow=UMaterialInstanceDynamic::Create(Base,this);
+                GetMesh()->SetOverlayMaterial(ShieldGlow);
+            }
+        }
+        if (ShieldGlow)
+        {
+            const float Pulse=.5f+.5f*FMath::Cos(Remaining*3*PI);
+            const FLinearColor Tint=EventTeam==1 ? FLinearColor(1,.008f,.002f) : FLinearColor(.002f,.085f,1);
+            ShieldGlow->SetVectorParameterValue(TEXT("Glow"),Tint*(.7f+1.85f*Pulse));
+            ShieldGlow->SetScalarParameterValue(TEXT("Pulse"),.50f+.44f*Pulse);
+        }
+    }
+    else if (ShieldGlow)
+    {
+        GetMesh()->SetOverlayMaterial(PriorOverlay);
+        PriorOverlay=nullptr;
+        ShieldGlow=nullptr;
+    }
     if (bSeated && Cast<AGoffSportBike>(GetAttachParentActor()) && !IsHidden()) SetActorHiddenInGame(true);
     if (bBikeCrash && bDowned)
     {
@@ -1076,17 +1184,20 @@ void AWalker::Tick(float Delta)
                 break;
             }
     }
-    ViewRoot->SetRelativeRotation(FRotator(Pitch,0,0));
-    // Sway with walking, drop when airborne, so the held item is not nailed to the screen.
+    if (!EventTeam)
     {
-        const double Speed = GetVelocity().Size2D()/480.;
-        BobPhase += Delta*(5. + 9.*Speed);
-        const double Air = GetCharacterMovement()->IsFalling() ? FMath::Clamp(GetVelocity().Z/-400.,-1.,1.)*4 - 2.5 : 0;
-        ViewRoot->SetRelativeLocation(FVector(58,26 + 2.2*Speed*FMath::Sin(BobPhase),
-                                              -32 - 2.8*Speed*FMath::Abs(FMath::Cos(BobPhase)) + Air));
+        ViewRoot->SetRelativeRotation(FRotator(Pitch,0,0));
+        // Sway with walking, drop when airborne, so the held item is not nailed to the screen.
+        {
+            const double Speed = GetVelocity().Size2D()/480.;
+            BobPhase += Delta*(5. + 9.*Speed);
+            const double Air = GetCharacterMovement()->IsFalling() ? FMath::Clamp(GetVelocity().Z/-400.,-1.,1.)*4 - 2.5 : 0;
+            ViewRoot->SetRelativeLocation(FVector(58,26 + 2.2*Speed*FMath::Sin(BobPhase),
+                                                  -32 - 2.8*Speed*FMath::Abs(FMath::Cos(BobPhase)) + Air));
+        }
+        // Third person: the same overhead arc applied at the hand, about the wrist.
+        HandRoot->SetRelativeRotation(FRotator(Pitch+22,0,0));
     }
-    // Third person: the same overhead arc applied at the hand, about the wrist.
-    HandRoot->SetRelativeRotation(FRotator(Pitch+22,0,0));
     // The capsule shrinks from 90 to 55 half height, so the eye drops to match.
     FVector Eye = Boom->GetRelativeLocation();
     Eye.Z = FMath::FInterpTo(Eye.Z,bIsCrouched ? 47.f : BaseEyeHeight,Delta,12.f);
@@ -1094,7 +1205,7 @@ void AWalker::Tick(float Delta)
 
     if (IsLocallyControlled())
     {
-        APickup* Now = FocusedPickup();
+        APickup* Now = EventTeam ? nullptr : FocusedPickup();
         if (Now != Focus.Get())
         {
             if (Focus.IsValid()) Focus->SetFocused(false);
@@ -1174,6 +1285,7 @@ void AWalker::ApplyDowned()
 
 void AWalker::ResolveStrike()
 {
+    if (auto* Events = GetWorld()->GetGameState<AGoffEvents>(); Events && Events->Active()) return;
     const FItemDef* Item = Inventory->Held();
     if (!Item || Item->bLight) return;
     const FVector Start = GetPawnViewLocation();

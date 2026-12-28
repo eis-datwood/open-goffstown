@@ -38,5 +38,6 @@ namespace GoffSettings
     int32 TreeDistance();
     void ApplyGraphics(UWorld* World, const FGraphics& Options);
     void Load();
-    void Save();
+    bool Save();
+    extern FString PreferredName;
 }

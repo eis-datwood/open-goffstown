@@ -39,6 +39,88 @@
 #include "AssetImportTask.h"
 #include "Materials/MaterialExpressionTextureSample.h"
 
+#include "Materials/MaterialExpressionCustom.h"
+#include "Materials/MaterialExpressionVectorParameter.h"
+#include "Materials/MaterialExpressionDecalLifetimeOpacity.h"
+
+#include "Materials/MaterialExpressionEyeAdaptationInverse.h"
+#include "Materials/MaterialExpressionScalarParameter.h"
+
+static bool BuildPaintShield()
+{
+    const FString Path=TEXT("/Game/OpenGoffstown/Environment/M_PaintShield");
+    const FString File=FPackageName::LongPackageNameToFilename(Path,TEXT(".uasset"));
+    UPackage* Package=CreatePackage(*Path);
+    UMaterial* Mat=FPaths::FileExists(File) ? LoadObject<UMaterial>(nullptr,*(Path+TEXT(".M_PaintShield"))) : nullptr;
+    if (Mat) UMaterialEditingLibrary::DeleteAllMaterialExpressions(Mat);
+    else Mat=NewObject<UMaterial>(Package,TEXT("M_PaintShield"),RF_Public|RF_Standalone);
+    Mat->BlendMode=BLEND_Translucent;
+    Mat->SetShadingModel(MSM_Unlit);
+    Mat->bUsedWithSkeletalMesh=true;
+    auto Node=[&]<class T>(int X,int Y){
+        return CastChecked<T>(UMaterialEditingLibrary::CreateMaterialExpression(Mat,T::StaticClass(),X,Y));
+    };
+    auto* Tint=Node.operator()<UMaterialExpressionVectorParameter>(-620,0);
+    Tint->ParameterName=TEXT("Glow");
+    Tint->DefaultValue=FLinearColor::Blue;
+    auto* Light=Node.operator()<UMaterialExpressionEyeAdaptationInverse>(-300,0);
+    Light->LightValueInput.Connect(0,Tint);
+    auto* Pulse=Node.operator()<UMaterialExpressionScalarParameter>(-300,240);
+    Pulse->ParameterName=TEXT("Pulse");
+    Pulse->DefaultValue=.5f;
+    UMaterialEditingLibrary::ConnectMaterialProperty(Light,TEXT(""),MP_EmissiveColor);
+    UMaterialEditingLibrary::ConnectMaterialProperty(Pulse,TEXT(""),MP_Opacity);
+    Mat->PostEditChange();
+    FSavePackageArgs Args;
+    Args.TopLevelFlags=RF_Public | RF_Standalone;
+    return UPackage::SavePackage(Package,Mat,*File,Args);
+}
+
+static bool BuildPaintSplatter()
+{
+    const FString Path = TEXT("/Game/OpenGoffstown/Environment/M_PaintSplatter");
+    const FString File = FPackageName::LongPackageNameToFilename(Path,TEXT(".uasset"));
+    UPackage* Package = CreatePackage(*Path);
+    auto* Mat = LoadObject<UMaterial>(nullptr,*(Path + TEXT(".M_PaintSplatter")));
+    if (Mat) UMaterialEditingLibrary::DeleteAllMaterialExpressions(Mat);
+    else Mat = NewObject<UMaterial>(Package,TEXT("M_PaintSplatter"),RF_Public|RF_Standalone);
+    Mat->MaterialDomain = MD_DeferredDecal;
+    Mat->BlendMode = BLEND_Translucent;
+    auto Node = [&]<class T>(int32 X,int32 Y) {
+        return CastChecked<T>(UMaterialEditingLibrary::CreateMaterialExpression(Mat,T::StaticClass(),X,Y));
+    };
+    auto* Tint = Node.operator()<UMaterialExpressionVectorParameter>(-340,-220);
+    Tint->ParameterName = TEXT("TeamColor");
+    Tint->DefaultValue = FLinearColor::Red;
+    auto* UV = Node.operator()<UMaterialExpressionTextureCoordinate>(-900,100);
+    auto* Mask = Node.operator()<UMaterialExpressionCustom>(-620,100);
+    Mask->OutputType = CMOT_Float1;
+    Mask->Inputs.SetNum(1);
+    Mask->Inputs[0].InputName = TEXT("PaintUV");
+    Mask->Inputs[0].Input.Connect(0,UV);
+    Mask->Code = TEXT(R"(
+        float2 p = PaintUV.xy * 2 - 1;
+        float a = atan2(p.y,p.x + 0.00001);
+        float lobes = sin(7*a) + 0.6*sin(13*a+1) + 0.35*sin(19*a);
+        float d = length(p) - 0.43 - 0.09*lobes - 0.12*pow(saturate(lobes),4.0);
+        d = min(d,length(p-float2(.67,.31))-.078);
+        d = min(d,length(p-float2(.78,.42))-.032);
+        d = min(d,length(p-float2(-.38,.72))-.056);
+        d = min(d,length(p-float2(-.82,-.12))-.044);
+        d = min(d,length(p-float2(.22,-.78))-.064);
+        return saturate(.5-d/max(fwidth(d),.008));
+    )");
+    auto* Opacity = Node.operator()<UMaterialExpressionMultiply>(-250,140);
+    Opacity->A.Connect(0,Mask);
+    Opacity->B.Connect(0,Node.operator()<UMaterialExpressionDecalLifetimeOpacity>(-620,350));
+    UMaterialEditingLibrary::ConnectMaterialProperty(Tint,TEXT(""),MP_BaseColor);
+    UMaterialEditingLibrary::ConnectMaterialProperty(Opacity,TEXT(""),MP_Opacity);
+    Mat->PostEditChange();
+    FSavePackageArgs Args;
+    Args.TopLevelFlags = RF_Public | RF_Standalone;
+    return UPackage::SavePackage(Package,Mat,*File,Args);
+}
+
 // Rebuilds the material in place, so it also works while the editor is open.
 static bool BuildAurora()
 {
@@ -427,6 +509,8 @@ static FAutoConsoleCommand BuildGrassCommand(TEXT("Goff.BuildGrass"),
 
 int32 UAuroraMaterialCommandlet::Main(const FString& Params)
 {
+    if (FParse::Param(*Params,TEXT("ShieldOnly"))) return BuildPaintShield() ? 0 : 1;
+    if (FParse::Param(*Params,TEXT("PaintOnly"))) return BuildPaintSplatter() ? 0 : 1;
     if (FParse::Param(*Params,TEXT("PolesOnly"))) return BuildPoleMaterials() ? 0 : 1;
     ReportTrees();
     const bool bAurora = BuildAurora();

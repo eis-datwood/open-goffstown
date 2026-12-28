@@ -121,3 +121,6 @@ DerivedDataCache/*
 # Peels skin textures are baked from a third-party scan: regenerate them with blender/scripts/peels_textures.py
 /blender/characters/textures/
 /src/OpenGoffstown/Content/OpenGoffstown/Characters/Peels/T_Peels_*.uasset
+
+# Classic M4 private Fab import
+/src/OpenGoffstown/Content/OpenGoffstown/PrivateM4/

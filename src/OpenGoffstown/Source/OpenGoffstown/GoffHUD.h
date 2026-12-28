@@ -10,12 +10,15 @@ class AGoffController : public APlayerController
 {
     GENERATED_BODY()
 public:
+    virtual void PlayerTick(float DeltaSeconds) override;
     virtual void BeginPlay() override;
     virtual void SetupInputComponent() override;
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     TArray<TPair<double,FString>> Messages;
     bool IsTyping() const { return ChatBox.IsValid(); }
 private:
+    bool bBackgroundBudget = false;
+    void BackgroundBudget(bool Enable);
     void BeginChat();
     void CloseChat();
     TSharedPtr<class SWidget> ChatBox;
@@ -36,7 +39,10 @@ class AGoffHUD : public AHUD
 public:
     virtual void DrawHUD() override;
 private:
+    void DrawScope(int32 Power);
+    UPROPERTY(Transient) TObjectPtr<UTexture2D> ScopeMask;
     void DrawNameTags();
+    void DrawEventScoreboard();
     void DrawMapAndChat();
     UPROPERTY(Transient) TObjectPtr<UTexture2D> TownMap;
 };

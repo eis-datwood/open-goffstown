@@ -8,6 +8,8 @@
 FString GoffVersion();
 
 // Adds our version and player name to the options sent when joining a server.
+class APlayerController;
+
 UCLASS()
 class UGoffLocalPlayer : public ULocalPlayer
 {
@@ -24,6 +26,8 @@ namespace GoffNet
     void StartAdmin();
     // The name this machine joins with (never the computer name).
     FString LocalPlayerName();
+    bool SavePlayerName(FString Name,FString& Message, APlayerController* PC);
+    bool CanRename(const FString& Name);
     // True when running as the headless server (-goffserver or a dedicated server).
     bool IsHeadlessHost();
 }
