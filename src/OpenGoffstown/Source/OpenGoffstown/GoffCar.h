@@ -141,6 +141,7 @@ private:
     void OpenMenu();
 
     void Axis(const struct FInputActionValue& Value, int32 Direction);
+    void Look(const struct FInputActionValue& Value, int32 Direction);   // right stick, scaled by frame time
     void Drive(int32 Which, bool Down);
     void Lights();
     void Leave();

@@ -68,7 +68,9 @@ namespace
         FCarSpec Bike=Buggy();
         Bike.Scale=.38;
         Bike.Mass=1400;
-        Bike.Seat=FVector(22,0,145);
+        // Mesh units (scale .38): the rider's eye, about 14 cm ahead of the hips and 138 cm
+        // above the road, clear of the tank and fairing parts that top out near 100 cm.
+        Bike.Seat=FVector(37,0,363);
         Bike.BoomHeight=124;
         Bike.HeadX=92;
         Bike.HeadZ=86;
@@ -294,7 +296,7 @@ void AGoffCar::SetupPlayerInputComponent(UInputComponent* Input)
     // Which: 0 gas, 1 brake/reverse, 2 left, 3 right, 4 handbrake.
     using GoffSettings::EBind;
     const TPair<FKey,int32> Keys[] = {{GoffSettings::Key(EBind::Forward),0},{EKeys::Up,0},{GoffSettings::Key(EBind::Back),1},{EKeys::Down,1},
-                                      {GoffSettings::Key(EBind::Left),2},{EKeys::Left,2},{GoffSettings::Key(EBind::Right),3},{EKeys::Right,3},{GoffSettings::Key(EBind::Jump),4}};
+                                      {GoffSettings::Key(EBind::Left),2},{EKeys::Left,2},{GoffSettings::Key(EBind::Right),3},{EKeys::Right,3},{GoffSettings::Key(EBind::Jump),4},{EKeys::Gamepad_FaceButton_Bottom,4}};
     for (const auto& Pair : Keys)
     {
         auto* A = Action(Pair.Key);
@@ -314,10 +316,27 @@ void AGoffCar::SetupPlayerInputComponent(UInputComponent* Input)
     Bindings->BindAction(Action(GoffSettings::Key(EBind::Flip)),ETriggerEvent::Started,this,&AGoffCar::ServerRight);
     Bindings->BindAction(Action(GoffSettings::Key(EBind::Home)),ETriggerEvent::Started,this,&AGoffCar::ServerHome);
     Bindings->BindAction(Action(GoffSettings::Key(EBind::Lights)),ETriggerEvent::Started,this,&AGoffCar::Lights);
+    // Controller: RT gas, LT brake, left stick steer (read in Tick), A handbrake, right stick look,
+    // X exit, Y view, bumpers zoom, D-pad up unstick / down return home / left lights, Start menu.
+    Bindings->BindAction(Action(EKeys::Gamepad_RightX),ETriggerEvent::Triggered,this,&AGoffCar::Look,0);
+    Bindings->BindAction(Action(EKeys::Gamepad_RightY),ETriggerEvent::Triggered,this,&AGoffCar::Look,1);
+    Bindings->BindAction(Action(EKeys::Gamepad_FaceButton_Left),ETriggerEvent::Started,this,&AGoffCar::Leave);
+    Bindings->BindAction(Action(EKeys::Gamepad_FaceButton_Top),ETriggerEvent::Started,this,&AGoffCar::ToggleView);
+    Bindings->BindAction(Action(EKeys::Gamepad_LeftShoulder),ETriggerEvent::Started,this,&AGoffCar::ZoomFollow,-1);
+    Bindings->BindAction(Action(EKeys::Gamepad_RightShoulder),ETriggerEvent::Started,this,&AGoffCar::ZoomFollow,1);
+    Bindings->BindAction(Action(EKeys::Gamepad_DPad_Up),ETriggerEvent::Started,this,&AGoffCar::ServerRight);
+    Bindings->BindAction(Action(EKeys::Gamepad_DPad_Down),ETriggerEvent::Started,this,&AGoffCar::ServerHome);
+    Bindings->BindAction(Action(EKeys::Gamepad_DPad_Left),ETriggerEvent::Started,this,&AGoffCar::Lights);
+    Bindings->BindAction(Action(EKeys::Gamepad_Special_Right),ETriggerEvent::Started,this,&AGoffCar::OpenMenu);
     Subsystem->AddMappingContext(Controls,0);
 }
 
-
+// Seat look turns a head, chase look turns the camera, so they need different speeds.
+void AGoffCar::Look(const FInputActionValue& Value,int32 Direction)
+{
+    const float Rate = bSeatView && !bRolloverView ? 170.f : 50.f;
+    Axis(FInputActionValue(Value.Get<float>()*Rate*GetWorld()->GetDeltaSeconds()),Direction);
+}
 
 void AGoffCar::Axis(const FInputActionValue& Value,int32 Direction)
 {
@@ -327,7 +346,7 @@ void AGoffCar::Axis(const FInputActionValue& Value,int32 Direction)
     {
         // Head turn inside the cabin, in the car's own frame so the view rolls with it.
         if (Direction == 0) SeatLook.Yaw = FMath::Clamp(SeatLook.Yaw + Amount*.7,-140.,140.);
-        else SeatLook.Pitch = FMath::Clamp(SeatLook.Pitch - Amount*.7,-75.,75.);
+        else SeatLook.Pitch = FMath::Clamp(SeatLook.Pitch + (GoffSettings::bInvertLook ? -Amount : Amount)*.7,-75.,75.);
         return;
     }
     if (Direction == 0) AddControllerYawInput(Amount);
@@ -388,10 +407,21 @@ void AGoffCar::Tick(float Delta)
     if (IsLocallyControlled() || (HasAuthority() && Driver && !GetController()))
     {
         // Ease the wheel toward the key instead of snapping to full lock.
-        SteerNow = FMath::FInterpConstantTo(SteerNow,Steer,Delta,Steer == 0 ? 4.f : 2.2f);
+        // Controller triggers and stick add to the keyboard values.
+        float PadGas = 0, PadBrake = 0, PadSteer = 0;
+        if (const auto* PC = Cast<APlayerController>(Controller); PC && PC->IsLocalController())
+            if (const auto* Menu = Cast<UGoffGameInstance>(GetGameInstance()); Menu && !Menu->IsMenuOpen())
+            {
+                PadGas = PC->GetInputAnalogKeyState(EKeys::Gamepad_RightTriggerAxis);
+                PadBrake = PC->GetInputAnalogKeyState(EKeys::Gamepad_LeftTriggerAxis);
+                PadSteer = PC->GetInputAnalogKeyState(EKeys::Gamepad_LeftX);
+            }
+        const float Throttle = FMath::Max(Gas,PadGas), Braking = FMath::Max(Brake,PadBrake);
+        const float Aim = FMath::Clamp(Steer + PadSteer,-1.f,1.f);
+        SteerNow = FMath::FInterpConstantTo(SteerNow,Aim,Delta,Aim == 0 ? 4.f : 2.2f);
         auto* Move = GetVehicleMovement();
-        Move->SetThrottleInput(Gas);
-        Move->SetBrakeInput(Brake);
+        Move->SetThrottleInput(Throttle);
+        Move->SetBrakeInput(Braking);
         Move->SetSteeringInput(SteerNow);
         const auto* GI = Cast<UGoffGameInstance>(GetGameInstance());
         Move->SetHandbrakeInput(bHand || (Controller && GI && GI->IsMenuOpen()));

@@ -1,5 +1,8 @@
 #include "GoffHUD.h"
 #include "Misc/App.h"
+#include "Engine/UserInterfaceSettings.h"
+#include "GameFramework/GameStateBase.h"
+#include "GameFramework/PlayerState.h"
 #include "UnrealClient.h"
 #include "GoffEvents.h"
 #include "GoffSettings.h"
@@ -162,11 +165,13 @@ void AGoffHUD::DrawHUD()
         DrawScope(Player->ScopePower());
         DrawMapAndChat();
         DrawEventScoreboard();
+        DrawPlayerList();
         return;
     }
     DrawMapAndChat();
     DrawNameTags();
     DrawEventScoreboard();
+    DrawPlayerList();
     if (auto* Car = Cast<AGoffCar>(GetOwningPawn()); Car && Canvas)
     {
         if (Car->IsA<AGoffSportBike>())
@@ -382,6 +387,9 @@ void AGoffController::BackgroundBudget(bool Enable)
 void AGoffController::PlayerTick(float DeltaSeconds)
 {
     Super::PlayerTick(DeltaSeconds);
+    // Held keys come from the configurable bindings (keyboard and controller).
+    bShowPlayers = IsLocalController() && !IsTyping() &&
+        (IsInputKeyDown(GoffSettings::Key(GoffSettings::EBind::Players)) || IsInputKeyDown(GoffSettings::Key(GoffSettings::EBind::PlayersPad)));
     if (IsLocalController() && !GetWorld()->IsPlayInEditor())
         BackgroundBudget(GetNetMode()!=NM_Standalone && !FApp::HasFocus());
 }
@@ -439,6 +447,29 @@ void AGoffController::ClientChat_Implementation(const FString& Line)
     Messages.Emplace(FPlatformTime::Seconds(),Line);
 }
 
+// Hold Tab to list everyone connected to the session.
+void AGoffHUD::DrawPlayerList()
+{
+    auto* PC = Cast<AGoffController>(PlayerOwner);
+    auto* GS = GetWorld()->GetGameState<AGameStateBase>();
+    if (!PC || !Canvas || !GS || !PC->ShowingPlayers()) return;
+    TArray<FString> Names;
+    for (const APlayerState* State : GS->PlayerArray)
+        if (State) Names.Add(State->GetPlayerName().Left(24));
+    Names.Sort();
+    UFont* Font = GEngine->GetMediumFont();
+    constexpr float Scale = 1.3f;
+    float SW, SH;
+    GetTextSize(TEXT("Ag"),SW,SH,Font,Scale);
+    const float Row = FMath::CeilToFloat(SH) + 6.f;
+    const float PanelW = 360.f, PanelH = Row*(Names.Num()+1) + 24.f;
+    const float X = Canvas->SizeX/2 - PanelW/2, Y = Canvas->SizeY*.18f;
+    DrawRect(FLinearColor(.01,.02,.04,.85f),X,Y,PanelW,PanelH);
+    DrawText(FString::Printf(TEXT("Players  (%d)"),Names.Num()),FLinearColor(.29f,.88f,.82f),X+14,Y+10,Font,Scale);
+    for (int32 I=0; I<Names.Num(); ++I)
+        DrawText(Names[I],FLinearColor::White,X+14,Y+10+Row*(I+1),Font,Scale);
+}
+
 void AGoffHUD::DrawMapAndChat()
 {
     auto* PC = Cast<AGoffController>(PlayerOwner);
@@ -451,7 +482,10 @@ void AGoffHUD::DrawMapAndChat()
     float SampleWidth,SampleHeight;
     GetTextSize(TEXT("Ag"),SampleWidth,SampleHeight,Font,ChatScale);
     const float Row=FMath::CeilToFloat(SampleHeight)+6.f;
-    float Y=H-(PC->IsTyping() ? 198 : 122)-Row;
+    // While typing, stay clear of the chat box (24 px padding, 96 px from the bottom, about 130 px tall at 1080p).
+    // The chat box is a Slate widget, so its size and bottom margin follow the viewport's DPI scale.
+    const float Dpi=GetDefault<UUserInterfaceSettings>()->GetDPIScaleBasedOnSize(FIntPoint(Canvas->SizeX,Canvas->SizeY));
+    float Y=H-(PC->IsTyping() ? 225*FMath::Max(Dpi,1.f) : 122)-Row;
     for (int32 I=PC->Messages.Num()-1; I>=0; --I)
     {
         const auto& Entry=PC->Messages[I];

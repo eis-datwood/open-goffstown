@@ -90,7 +90,9 @@ public:
     virtual bool SupportsKeyboardFocus() const override { return true; }
     virtual FReply OnKeyDown(const FGeometry&, const FKeyEvent& Event) override
     {
-        if (Event.GetKey() != EKeys::Escape) return FReply::Unhandled();
+        // Escape, or Start / B on a controller. D-pad and A move and press the focused button.
+        const FKey Key = Event.GetKey();
+        if (Key != EKeys::Escape && Key != EKeys::Gamepad_Special_Right && Key != EKeys::Gamepad_FaceButton_Right) return FReply::Unhandled();
         if (!Event.IsRepeat()) Dismiss.ExecuteIfBound();
         return FReply::Handled();
     }
@@ -338,7 +340,7 @@ void UGoffGameInstance::Rebuild(bool bPause)
                     })) ] ] ];
         }
         Box->AddSlot().MaxHeight(340).Padding(0,0,0,8)[ List ];
-        Box->AddSlot().AutoHeight().Padding(0,2)[ SNew(STextBlock).Text(FText::FromString(TEXT("Click a key, then press the new one. Esc cancels. Esc opens the menu; 1-6 pick items; the wheel cycles."))).AutoWrapText(true) ];
+        Box->AddSlot().AutoHeight().Padding(0,2)[ SNew(STextBlock).Text(FText::FromString(TEXT("Click a key, then press the new key or controller button. Esc cancels. Esc opens the menu; 1-6 pick items; the wheel cycles."))).AutoWrapText(true) ];
         Box->AddSlot().AutoHeight().Padding(0,6)[ Button(TEXT("Reset to defaults"),[this,bPause]{ GoffSettings::ResetKeys(); GoffSettings::Save(); RefreshAllControls(LocalPC()); Rebuild(bPause); }) ];
         Box->AddSlot().AutoHeight().Padding(0,3)[ Button(TEXT("Back"),[this,bPause]{ bKeys = false; Rebuild(bPause); }) ];
     }
