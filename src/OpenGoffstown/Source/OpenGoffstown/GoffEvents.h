@@ -11,6 +11,8 @@ class AGoffEvents : public AGameStateBase
 {
     GENERATED_BODY()
 public:
+    AGoffEvents();
+    virtual void Tick(float Delta) override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     bool Active() const { return !EventId.IsNone(); }
     FString StartPaintball(APlayerController* Host);
@@ -25,6 +27,20 @@ public:
     UPROPERTY(Replicated) FString Result;
     UPROPERTY(Replicated) double ResultUntil = 0;
 private:
+    struct FBall
+    {
+        TWeakObjectPtr<AWalker> Shooter;
+        FVector Start, Velocity;
+        float Age, Duration;
+        uint64 LaunchFrame;
+        uint8 Team;
+        TWeakObjectPtr<class UStaticMeshComponent> Visual;
+    };
+    TArray<FBall> Balls;
+    UFUNCTION(NetMulticast,Unreliable)
+    void Launch(AWalker* Shooter,FVector_NetQuantize Start,FVector_NetQuantize10 Velocity,float Duration,uint8 Team);
+    void ResolveImpact(const FHitResult& Hit,uint8 Team);
+    UPROPERTY(Config) float SpeedMeters = 70;
     UPROPERTY(Config) int32 PaintballGoal = 5;
     UPROPERTY(Config) float ShotInterval = .4f;
     UPROPERTY(Config) float RangeMeters = 60;

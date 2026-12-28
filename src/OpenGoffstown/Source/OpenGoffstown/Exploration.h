@@ -3,7 +3,16 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/GameModeBase.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Exploration.generated.h"
+
+UCLASS()
+class UWalkerMesh : public USkeletalMeshComponent
+{
+    GENERATED_BODY()
+public:
+    virtual void FinalizeBoneTransform() override;
+};
 
 UCLASS()
 class AExplorationMode : public AGameModeBase
@@ -32,9 +41,13 @@ class AWalker : public ACharacter
 {
     GENERATED_BODY()
 public:
-    AWalker();
+    AWalker(const FObjectInitializer& Init);
+    friend class UWalkerMesh;
+    UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> Marker;
     UPROPERTY(ReplicatedUsing=ApplyHeld) uint8 EventTeam = 0;
-    void SetEventTeam(uint8 Team) { EventTeam = Team; ApplyHeld(); ForceNetUpdate(); }
+    UPROPERTY() TObjectPtr<class UPointLightComponent> ShieldGlow;
+    UPROPERTY(Replicated) double ProtectedUntil = 0;
+    void SetEventTeam(uint8 Team) { ProtectedUntil=0; EventTeam = Team; ApplyHeld(); ForceNetUpdate(); }
     virtual void CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult) override;
     virtual void BeginPlay() override;
     virtual void Tick(float Delta) override;

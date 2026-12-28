@@ -1,4 +1,6 @@
 #include "GoffHUD.h"
+#include "Misc/App.h"
+#include "UnrealClient.h"
 #include "GoffEvents.h"
 #include "GoffSettings.h"
 #include "MapFeatures.h"
@@ -32,6 +34,26 @@ void AGoffHUD::DrawNameTags()
         if (GetWorld()->LineTraceTestByChannel(Eye,Head,ECC_Visibility,Query)) continue;   // behind a wall or tree
         const FVector Screen = Project(Head);
         if (Screen.Z <= 0) continue;
+        const auto* State=GetWorld()->GetGameState<AGoffEvents>();
+        if (State && Other->EventTeam && Other->ProtectedUntil>State->GetServerWorldTimeSeconds())
+        {
+            const double Left=Other->ProtectedUntil-State->GetServerWorldTimeSeconds();
+            const FVector Feet=Project(Other->GetActorLocation()-FVector(0,0,Other->GetSimpleCollisionHalfHeight()));
+            if (Feet.Z>0)
+            {
+                const float Radius=FMath::Clamp(FMath::Abs(Feet.Y-Screen.Y)*.65,10.,double(Canvas->SizeY));
+                FLinearColor Color=Other->EventTeam==1 ? FLinearColor(1,.07f,.03f) : FLinearColor(.1f,.55f,1);
+                Color.A=.65f+.3f*FMath::Cos(Left*3*PI);
+                const FVector2D Center(Screen.X,(Feet.Y+Screen.Y)*.5);
+                for (int32 I=0;I<36;I++)
+                {
+                    const double A=I*PI/18+Left;
+                    const auto Point=[&](double Angle){return Center+FVector2D(.55*FMath::Cos(Angle),FMath::Sin(Angle))*Radius;};
+                    const auto From=Point(A),To=Point(A+.13);
+                    DrawLine(From.X,From.Y,To.X,To.Y,Color,3);
+                }
+            }
+        }
         const FString Name = FString(Other->EventTeam==1 ? TEXT("[Red] ") : Other->EventTeam==2 ? TEXT("[Blue] ") : TEXT("")) + Other->GetPlayerState()->GetPlayerName();
         float TW, TH;
         const float Scale = 2.0f;
@@ -46,11 +68,66 @@ void AGoffHUD::DrawNameTags()
     }
 }
 
+void AGoffHUD::DrawEventScoreboard()
+{
+    const auto* State = GetWorld()->GetGameState<AGoffEvents>();
+    if (!Canvas || !State) return;
+    const float Mid = Canvas->SizeX*.5f;
+    UFont* Font = GEngine->GetMediumFont();
+    auto Center = [&](const FString& Text,float X,float Y,float Scale)
+    {
+        float Width,Height;
+        GetTextSize(Text,Width,Height,Font,Scale);
+        DrawText(Text,FLinearColor::White,X-Width*.5f,Y-Height*.5f,Font,Scale);
+    };
+    const FLinearColor Panel(.012f,.018f,.032f,.94f);
+    if (!State->Active())
+    {
+        if (!State->Result.IsEmpty() && State->GetServerWorldTimeSeconds()<State->ResultUntil)
+        {
+            DrawRect(Panel,Mid-200,16,400,46);
+            Center(State->Result,Mid,39,1.2f);
+        }
+        return;
+    }
+    if (State->EventId!=TEXT("Paintball")) return;
+
+    const auto* Walker = Cast<AWalker>(GetOwningPawn());
+    const uint8 Team = Walker ? Walker->EventTeam : 0;
+    DrawRect(Panel,Mid-206,14,412,66);
+    const auto Side = [&](float X,const FLinearColor& Color,const TCHAR* Label,int32 Score,bool Mine)
+    {
+        DrawRect(Color,X-63,17,126,60);
+        Center(Mine ? FString(Label)+TEXT("  (YOU)") : FString(Label),X,31,1.f);
+        Center(FString::FromInt(Score),X,59,1.8f);
+        if (Mine) DrawRect(FLinearColor::White,X-63,74,126,3);
+    };
+    Side(Mid-140,FLinearColor(.52f,.024f,.032f),TEXT("RED"),State->Red,Team==1);
+    Side(Mid+140,FLinearColor(.012f,.13f,.56f),TEXT("BLUE"),State->Blue,Team==2);
+    Center(TEXT("PAINTBALL"),Mid,34,1.1f);
+    Center(FString::Printf(TEXT("First to %d"),State->Goal),Mid,59,1.f);
+    if (Team && Walker->ProtectedUntil>State->GetServerWorldTimeSeconds())
+    {
+        const double Left=Walker->ProtectedUntil-State->GetServerWorldTimeSeconds();
+        FLinearColor Glow=Team==1 ? FLinearColor(1,.05f,.02f) : FLinearColor(.04f,.4f,1);
+        Glow.A=.65f+.3f*FMath::Cos(Left*3*PI);
+        DrawRect(Panel,Mid-100,80,200,30);
+        DrawRect(Glow,Mid-100,108,200*FMath::Clamp(Left/5.,0.,1.),3);
+        Center(FString::Printf(TEXT("Protected   %d s"),FMath::CeilToInt(Left)),Mid,94,1.f);
+    }
+    if (!Team)
+    {
+        DrawRect(Panel,Mid-130,80,260,26);
+        Center(TEXT("Waiting for next round"),Mid,93,1.f);
+    }
+}
+
 void AGoffHUD::DrawHUD()
 {
     Super::DrawHUD();
     DrawMapAndChat();
     DrawNameTags();
+    DrawEventScoreboard();
     if (auto* Car = Cast<AGoffCar>(GetOwningPawn()); Car && Canvas)
     {
         if (Car->IsA<AGoffSportBike>())
@@ -70,17 +147,7 @@ void AGoffHUD::DrawHUD()
 
     if (auto* Events = GetWorld()->GetGameState<AGoffEvents>())
     {
-        const bool Live = Events->Active();
-        if (Live || Events->GetServerWorldTimeSeconds()<Events->ResultUntil)
-        {
-            const FString Line = Live ? FString::Printf(TEXT("Paintball    Red %d   Blue %d    First to %d    %s"),
-                Events->Red,Events->Blue,Events->Goal,Walker->EventTeam==1 ? TEXT("You: Red") : Walker->EventTeam==2 ? TEXT("You: Blue") : TEXT("Waiting for next round")) : Events->Result;
-            float TW,TH;
-            GetTextSize(Line,TW,TH,Font);
-            DrawRect(FLinearColor(0,0,0,.75f),(W-TW)/2-12,20,TW+24,TH+12);
-            DrawText(Line,FLinearColor::White,(W-TW)/2,26,Font);
-        }
-        if (Live)
+        if (Events->Active())
         {
             if (Walker->EventTeam) DrawRect(FLinearColor::White,W/2-2,H/2-2,4,4);
             return;
@@ -251,8 +318,37 @@ void AGoffController::CloseChat()
     SetInputMode(FInputModeGameOnly());
 }
 
+// Two local game windows compete for the same GPU. Reduce the inactive window's
+// render work without sleeping the listen server or touching saved preferences.
+void AGoffController::BackgroundBudget(bool Enable)
+{
+    if (Enable==bBackgroundBudget) return;
+    bBackgroundBudget=Enable;
+    static const FName Tag(TEXT("GoffBackground"));
+    auto Limit = [Enable](const TCHAR* Name,float Ceiling)
+    {
+        if (auto* Var=IConsoleManager::Get().FindConsoleVariable(Name))
+        {
+            if (!Enable) Var->Unset(ECVF_SetByCode,Tag);
+            else if (Var->GetFloat()<=0 || Var->GetFloat()>Ceiling)
+                Var->Set(Ceiling,ECVF_SetByCode,Tag);
+        }
+    };
+    Limit(TEXT("r.ScreenPercentage"),60.f);
+    Limit(TEXT("t.MaxFPS"),45.f);
+    UE_LOG(LogTemp,Display,TEXT("Multiplayer background rendering %s"),Enable ? TEXT("on") : TEXT("off"));
+}
+
+void AGoffController::PlayerTick(float DeltaSeconds)
+{
+    Super::PlayerTick(DeltaSeconds);
+    if (IsLocalController() && !GetWorld()->IsPlayInEditor())
+        BackgroundBudget(GetNetMode()!=NM_Standalone && !FApp::HasFocus());
+}
+
 void AGoffController::EndPlay(const EEndPlayReason::Type Reason)
 {
+    BackgroundBudget(false);
     CloseChat();
     Super::EndPlay(Reason);
 }
@@ -403,14 +499,36 @@ void AGoffController::BeginPlay()
             auto* State = GetWorld()->GetGameState<AGoffEvents>();
             auto* Me = Cast<AWalker>(GetPawn());
             if (!State || !Me) return;
+            if (auto* GI=Cast<UGoffGameInstance>(GetGameInstance()); GI && GI->IsMenuOpen()) GI->HideMenu();
             if (HasAuthority() && !Started)
             {
                 if (!State->StartPaintball(this).IsEmpty()) return;
+                // Start at the real bases, then bring the shooter into range for the test.
+                for (TActorIterator<AWalker> It(GetWorld()); It; ++It)
+                    if (*It != Me && It->EventTeam)
+                    {
+                        UE_LOG(LogTemp,Display,TEXT("PaintBases Red=%s Blue=%s"),*Me->GetActorLocation().ToString(),*It->GetActorLocation().ToString());
+                        if (FVector::Dist2D(Me->GetActorLocation(),FVector(5900,4315,0))>550 ||
+                            Me->GetActorLocation().Z>3800 || FVector::Dist2D(It->GetActorLocation(),FVector(5900,16470,0))>550)
+                            UE_LOG(LogTemp,Error,TEXT("Incorrect team base"));
+                        Me->TeleportTo(It->GetActorLocation()+FVector(-650,0,30),FRotator::ZeroRotator);
+                        if (!It->TeleportTo(It->GetActorLocation()+FVector(250,0,60),It->GetActorRotation()))
+                            UE_LOG(LogTemp,Error,TEXT("Could not leave base"));
+                    }
                 Started = true;
                 return;
             }
             if (State->Active() && State->Red+State->Blue==1 && ++Delay<=11)
             {
+                if (Delay==2 && HasAuthority()) State->Fire(Me);
+                if (Delay==4 || Delay==10)
+                    for (TActorIterator<AWalker> It(GetWorld()); It; ++It)
+                        if (It->EventTeam==2)
+                            UE_LOG(LogTemp,Display,TEXT("PaintProtection step=%d active=%d base=%d"),Delay,
+                                It->ProtectedUntil>State->GetServerWorldTimeSeconds(),FVector::Dist2D(It->GetActorLocation(),FVector(5900,16470,0))<100);
+                FString Capture;
+                if (Delay==4 && FParse::Value(FCommandLine::Get(),TEXT("PaintCapture="),Capture))
+                    FScreenshotRequest::RequestScreenshot(Capture,false,false);
                 UE_LOG(LogTemp,Display,TEXT("PaintWear step=%d marks=%d"),Delay,State->LiveMarks());
                 return;
             }
@@ -419,7 +537,9 @@ void AGoffController::BeginPlay()
                     if (It->EventTeam && *It != Me)
                     {
                         SetControlRotation((It->GetActorLocation()-Me->GetPawnViewLocation()).Rotation());
+                        const int32 Before=State->Red+State->Blue;
                         State->Fire(Me);
+                        if (State->Red+State->Blue!=Before) UE_LOG(LogTemp,Error,TEXT("Instant paintball hit"));
                         break;
                     }
             if (!State->Active() && State->LiveMarks()) UE_LOG(LogTemp,Error,TEXT("Paint cleanup failed"));

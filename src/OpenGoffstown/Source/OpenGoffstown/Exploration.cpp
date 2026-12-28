@@ -1,5 +1,6 @@
 #include "Exploration.h"
 #include "GoffEvents.h"
+#include "Components/PointLightComponent.h"
 #include "GoffNet.h"
 #include "GoffLan.h"
 #include "GoffMenu.h"
@@ -344,7 +345,8 @@ void GoffSmashEffect(UWorld* World,const FBox& Box,UMaterialInterface* Paint,con
     ScatterDebris(World,Box,Paint,Point,Direction,Power);
 }
 
-AWalker::AWalker()
+AWalker::AWalker(const FObjectInitializer& Init)
+    : Super(Init.SetDefaultSubobjectClass<UWalkerMesh>(ACharacter::MeshComponentName))
 {
     PrimaryActorTick.bCanEverTick = true;
     GetCapsuleComponent()->InitCapsuleSize(32,84);
@@ -359,6 +361,21 @@ AWalker::AWalker()
     Boom->ProbeSize = 12;
     Eyes = CreateDefaultSubobject<UCameraComponent>(TEXT("Eyes"));
     Eyes->SetupAttachment(Boom,USpringArmComponent::SocketName);
+
+    ShieldGlow=CreateDefaultSubobject<UPointLightComponent>(TEXT("PaintShield"));
+    ShieldGlow->SetupAttachment(GetRootComponent());
+    ShieldGlow->SetRelativeLocation(FVector(48,0,32));
+    ShieldGlow->SetCastShadows(false);
+    ShieldGlow->SetAttenuationRadius(165);
+    ShieldGlow->SetVisibility(false);
+
+    Marker = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("PaintMarker"));
+    Marker->SetupAttachment(GetRootComponent());
+    Marker->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Marker->SetCastShadow(false);
+    Marker->SetVisibility(false);
+    static ConstructorHelpers::FObjectFinder<UStaticMesh> Rifle(TEXT("/Game/OpenGoffstown/PrivateM4/SM_ClassicM4.SM_ClassicM4"));
+    if (Rifle.Succeeded()) Marker->SetStaticMesh(Rifle.Object);
 
     Inventory = CreateDefaultSubobject<UInventoryComponent>(TEXT("Inventory"));
 
@@ -412,6 +429,7 @@ void AWalker::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeP
     DOREPLIFETIME(AWalker,bDowned);
     DOREPLIFETIME(AWalker,bBikeCrash);
     DOREPLIFETIME(AWalker,EventTeam);
+    DOREPLIFETIME(AWalker,ProtectedUntil);
     DOREPLIFETIME(AWalker,bSeated);
 }
 
@@ -573,14 +591,13 @@ void AWalker::RefreshHeld()
     HeldParts.Reset(); ViewParts.Reset(); Lenses.Reset();
     const FName Id = Inventory->GetHeldId();
     TArray<FItemPart> Parts;
+    if (Marker) Marker->SetVisibility(EventTeam != 0);
     if (EventTeam)
     {
-        Parts.Add({0,{0,0,4},{5,4,14},TEXT("222731")});
-        Parts.Add({0,{4,0,12},{24,6,7},EventTeam==1 ? TEXT("ED4433") : TEXT("288BFF")});
-        Parts.Add({0,{26,0,12},{22,3,3},TEXT("242935")});
-        Parts.Add({2,{3,0,20},{14,8,9},TEXT("343945")});
+        Beam->SetVisibility(false);
+        return;
     }
-    else ItemParts(Id,Parts);
+    ItemParts(Id,Parts);
     auto* Paint = LoadObject<UMaterialInterface>(nullptr,PaintPath);
     for (int32 Copy=0;Copy<2;++Copy)
         for (int32 I=0;I<Parts.Num();++I)
@@ -996,6 +1013,22 @@ void AWalker::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 void AWalker::Tick(float Delta)
 {
     Super::Tick(Delta);
+    if (EventTeam && ProtectedUntil>0 && GetNetMode()!=NM_DedicatedServer)
+    {
+        const auto* State=GetWorld()->GetGameState<AGoffEvents>();
+        const double Remaining=State ? ProtectedUntil-State->GetServerWorldTimeSeconds() : 0.;
+        if (Remaining>0)
+        {
+            if (!ShieldGlow->IsVisible())
+            {
+                ShieldGlow->SetLightColor(EventTeam==1 ? FLinearColor(1,.02f,.01f) : FLinearColor(.015f,.28f,1));
+                ShieldGlow->SetVisibility(true);
+            }
+            ShieldGlow->SetIntensity(700.f+550.f*FMath::Cos(Remaining*3*PI));
+        }
+        else if (ShieldGlow->IsVisible()) ShieldGlow->SetVisibility(false);
+    }
+    else if (ShieldGlow->IsVisible()) ShieldGlow->SetVisibility(false);
     if (bSeated && Cast<AGoffSportBike>(GetAttachParentActor()) && !IsHidden()) SetActorHiddenInGame(true);
     if (bBikeCrash && bDowned)
     {
@@ -1102,17 +1135,20 @@ void AWalker::Tick(float Delta)
                 break;
             }
     }
-    ViewRoot->SetRelativeRotation(FRotator(Pitch,0,0));
-    // Sway with walking, drop when airborne, so the held item is not nailed to the screen.
+    if (!EventTeam)
     {
-        const double Speed = GetVelocity().Size2D()/480.;
-        BobPhase += Delta*(5. + 9.*Speed);
-        const double Air = GetCharacterMovement()->IsFalling() ? FMath::Clamp(GetVelocity().Z/-400.,-1.,1.)*4 - 2.5 : 0;
-        ViewRoot->SetRelativeLocation(FVector(58,26 + 2.2*Speed*FMath::Sin(BobPhase),
-                                              -32 - 2.8*Speed*FMath::Abs(FMath::Cos(BobPhase)) + Air));
+        ViewRoot->SetRelativeRotation(FRotator(Pitch,0,0));
+        // Sway with walking, drop when airborne, so the held item is not nailed to the screen.
+        {
+            const double Speed = GetVelocity().Size2D()/480.;
+            BobPhase += Delta*(5. + 9.*Speed);
+            const double Air = GetCharacterMovement()->IsFalling() ? FMath::Clamp(GetVelocity().Z/-400.,-1.,1.)*4 - 2.5 : 0;
+            ViewRoot->SetRelativeLocation(FVector(58,26 + 2.2*Speed*FMath::Sin(BobPhase),
+                                                  -32 - 2.8*Speed*FMath::Abs(FMath::Cos(BobPhase)) + Air));
+        }
+        // Third person: the same overhead arc applied at the hand, about the wrist.
+        HandRoot->SetRelativeRotation(FRotator(Pitch+22,0,0));
     }
-    // Third person: the same overhead arc applied at the hand, about the wrist.
-    HandRoot->SetRelativeRotation(FRotator(Pitch+22,0,0));
     // The capsule shrinks from 90 to 55 half height, so the eye drops to match.
     FVector Eye = Boom->GetRelativeLocation();
     Eye.Z = FMath::FInterpTo(Eye.Z,bIsCrouched ? 47.f : BaseEyeHeight,Delta,12.f);
@@ -1120,7 +1156,7 @@ void AWalker::Tick(float Delta)
 
     if (IsLocallyControlled())
     {
-        APickup* Now = FocusedPickup();
+        APickup* Now = EventTeam ? nullptr : FocusedPickup();
         if (Now != Focus.Get())
         {
             if (Focus.IsValid()) Focus->SetFocused(false);

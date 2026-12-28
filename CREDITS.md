@@ -5,6 +5,7 @@ repository (it is git-ignored). It is included in packaged game builds under eac
 
 | Asset | Source | License | Obligation |
 |---|---|---|---|
+| Classic M4 by SpatialNeglect | Fab, Classic M4 | [CC BY](https://creativecommons.org/licenses/by/4.0/) | Combined the mesh parts and adapted materials and normal maps for Unreal. |
 | Wood Utility Poles | Fab | CC-BY 4.0 | Credit the author in-game and here (author: Eleanie) |
 | 025_Grass (turf texture) | Fab, by NoblesseOblige-No.1 | CC-BY 4.0 | Credit the author in-game and here |
 | Free Shrubs Pack (Ultra Realistic Wind) | Fab, by Greenleaf Vision | Fab Standard License | Ship only inside the built game, never as loose files |

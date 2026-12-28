@@ -103,6 +103,7 @@ static const TCHAR* TownMap = TEXT("/Game/OpenGoffstown/LocalGIS/AleneTown");
 static const TCHAR* CreditsText = TEXT(
     "Open Goffstown\n\n"
     "Map data: Town of Goffstown GIS and NH GIS.\n\n"
+    "Classic M4 by SpatialNeglect (Fab, CC BY). Combined mesh and adapted materials. creativecommons.org/licenses/by/4.0/\n"
     "Wood Utility Poles by Eleanie (CC-BY 4.0).\n"
     "025_Grass turf texture by NoblesseOblige-No.1 (CC-BY 4.0).\n"
     "Free Shrubs Pack (Ultra Realistic Wind) by Greenleaf Vision.\n"
@@ -375,27 +376,6 @@ void UGoffGameInstance::Rebuild(bool bPause)
         Box->AddSlot().AutoHeight().Padding(0,10,0,0)[ Button(TEXT("Change keys..."),[this,bPause]{ bKeys = true; Rebuild(bPause); }) ];
         Box->AddSlot().AutoHeight().Padding(0,10,0,0)[ Button(TEXT("Back"),[this,bPause]{ bSettings = false; Rebuild(bPause); }) ];
     }
-    else if (bEvents)
-    {
-        auto* Events = GetWorld()->GetGameState<AGoffEvents>();
-        Box->AddSlot().AutoHeight()[Label(TEXT("Server events   /   Paintball"))];
-        Box->AddSlot().AutoHeight().Padding(0,8)[Label(TEXT("2+ players on foot. Teams alternate. Each enemy hit scores one."),13)];
-        if (!EventNotice.IsEmpty()) Box->AddSlot().AutoHeight()[Label(*EventNotice,14)];
-        if (Events && Events->Active())
-            Box->AddSlot().AutoHeight()[Button(TEXT("Cancel round"),[this]{
-                if (auto* State = GetWorld()->GetGameState<AGoffEvents>()) State->Cancel(LocalPC());
-                Play();
-            })];
-        else
-            Box->AddSlot().AutoHeight()[Button(TEXT("Start paintball"),[this]{
-                if (auto* State = GetWorld()->GetGameState<AGoffEvents>())
-                {
-                    EventNotice = State->StartPaintball(LocalPC());
-                    if (EventNotice.IsEmpty()) Play(); else Rebuild(true);
-                }
-            })];
-        Box->AddSlot().AutoHeight().Padding(0,4)[Button(TEXT("Back"),[this]{ bEvents=false; Rebuild(true); })];
-    }
     else if (bCredits)
     {
         Box->AddSlot().MaxHeight(320).Padding(0,0,0,12)[ SNew(SScrollBox) + SScrollBox::Slot()[ SNew(STextBlock).Text(FText::FromString(CreditsText)).AutoWrapText(true) ] ];
@@ -405,7 +385,7 @@ void UGoffGameInstance::Rebuild(bool bPause)
     {
         Box->AddSlot().AutoHeight().Padding(0,3)[ Button(bPause ? TEXT("Resume") : TEXT("Play (solo)"),[this]{ Play(); }) ];
         if (bPause && GetWorld()->GetNetMode()==NM_ListenServer && GetWorld()->GetGameState<AGoffEvents>())
-            Box->AddSlot().AutoHeight().Padding(0,3)[Button(TEXT("Server events"),[this]{ bEvents=true; EventNotice.Reset(); Rebuild(true); })];
+            Box->AddSlot().AutoHeight().Padding(0,3)[Button(TEXT("Server events"),[this]{ bEvents=true; SelectedEvent=NAME_None; EventNotice.Reset(); Rebuild(true); })];
         if (bPause && GetWorld()->GetMapName().Contains(TEXT("AleneTown")))
             Box->AddSlot().AutoHeight().Padding(0,3)[ Button(TEXT("Move minimap"),[this]{
                 MapPreview=GoffSettings::MapPosition;
@@ -441,6 +421,62 @@ void UGoffGameInstance::Rebuild(bool bPause)
     [ SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).Padding(24)
         .BorderBackgroundColor(bCharacter ? FLinearColor(.018f,.047f,.072f,1.f) : FLinearColor(.012f,.02f,.031f,.96f))
         [ SNew(SBox).WidthOverride(bCharacter ? 800 : bGraphics ? 700 : 470)[ Box ] ] ];
+    if (bEvents)
+    {
+        // Keep the pause menu behind a modal panel. Each entry supplies its own launch action.
+        struct FEventChoice
+        {
+            FName Id;
+            const TCHAR* Title;
+            const TCHAR* Rules;
+            FString (AGoffEvents::*Start)(APlayerController*);
+        };
+        static const FEventChoice Choices[] = {
+            {TEXT("Paintball"),TEXT("Paintball"),TEXT("2+ players on foot. Red starts at 62 Alene Lane and Blue at 54. Each opposing hit scores one point. Tagged players return to base with 5 seconds of protection."),
+             &AGoffEvents::StartPaintball}
+        };
+        Box->SetEnabled(false);
+        Surface->AddSlot()[SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
+            .BorderBackgroundColor(FLinearColor(.002f,.006f,.012f,.72f))];
+        auto Dialog = SNew(SVerticalBox);
+        Dialog->AddSlot().AutoHeight()[Label(TEXT("Server events"),26)];
+        Dialog->AddSlot().AutoHeight().Padding(0,6,0,14)[Label(TEXT("Choose an event to see its rules and controls."),14)];
+        auto* State = GetWorld()->GetGameState<AGoffEvents>();
+        auto List = SNew(SScrollBox);
+        for (const FEventChoice& Choice : Choices)
+        {
+            const bool Running = State && State->EventId == Choice.Id;
+            const FString Title = FString(Choice.Title) + (Running ? TEXT("   (in progress)") : TEXT(""));
+            List->AddSlot().Padding(0,3)[Button(*Title,[this,Id=Choice.Id]{
+                SelectedEvent=Id;
+                EventNotice.Reset();
+                Rebuild(true);
+            })];
+            if (SelectedEvent != Choice.Id) continue;
+            List->AddSlot().Padding(6,10)[SNew(STextBlock).AutoWrapText(true)
+                .Text(FText::FromString(Choice.Rules)).Font(FCoreStyle::GetDefaultFontStyle("Regular",15))];
+            if (!EventNotice.IsEmpty()) List->AddSlot().Padding(6,4)[Label(*EventNotice,14)];
+            if (Running)
+                List->AddSlot()[Button(TEXT("Cancel round"),[this]{
+                    if (auto* Current = GetWorld()->GetGameState<AGoffEvents>()) Current->Cancel(LocalPC());
+                    Play();
+                })];
+            else if (State && !State->Active())
+                List->AddSlot()[Button(*(FString(TEXT("Start ")) + Choice.Title),[this,Start=Choice.Start]{
+                    if (auto* Current = GetWorld()->GetGameState<AGoffEvents>())
+                    {
+                        EventNotice = (Current->*Start)(LocalPC());
+                        if (EventNotice.IsEmpty()) Play(); else Rebuild(true);
+                    }
+                })];
+        }
+        Dialog->AddSlot().MaxHeight(310)[List];
+        Dialog->AddSlot().AutoHeight().Padding(0,18,0,0)[Button(TEXT("Close"),[this]{ bEvents=false; Rebuild(true); })];
+        Surface->AddSlot().HAlign(HAlign_Center).VAlign(VAlign_Center)
+        [ SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).Padding(24)
+            .BorderBackgroundColor(FLinearColor(.018f,.047f,.072f,1.f))
+            [ SNew(SBox).WidthOverride(470)[Dialog] ] ];
+    }
     if (bMovingMap)
     {
         Surface->ClearChildren();
@@ -486,7 +522,10 @@ void UGoffGameInstance::Rebuild(bool bPause)
             [ Label(TEXT("Move minimap     Click to place     Esc to cancel"),14) ]
         ];
     }
-    Menu = SNew(SGoffMenuSurface).OnDismiss(FSimpleDelegate::CreateUObject(this,&UGoffGameInstance::HideMenu))[Surface];
+    Menu = SNew(SGoffMenuSurface).OnDismiss(FSimpleDelegate::CreateWeakLambda(this,[this]{
+        if (bEvents) { bEvents=false; Rebuild(true); }
+        else HideMenu();
+    }))[Surface];
     GetGameViewportClient()->AddViewportWidgetContent(Menu.ToSharedRef(),100);
     FTSTicker::GetCoreTicker().RemoveTicker(LanTick);
     LanTick.Reset();
