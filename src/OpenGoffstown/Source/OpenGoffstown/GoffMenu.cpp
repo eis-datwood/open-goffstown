@@ -343,6 +343,21 @@ void UGoffGameInstance::Rebuild(bool bPause)
     }
     else if (bSettings)
     {
+        TSharedRef<SEditableTextBox> NameField = SNew(SEditableTextBox)
+            .Text(FText::FromString(GoffNet::LocalPlayerName()))
+            .Font(FCoreStyle::GetDefaultFontStyle("Regular",16));
+        TSharedRef<STextBlock> Feedback = SNew(STextBlock)
+            .Text(FText::FromString(TEXT("1-20 characters (A-Z, 0-9, _, -). Spaces become _.")));
+        Box->AddSlot().AutoHeight()[Label(TEXT("Player name"),16)];
+        Box->AddSlot().AutoHeight().Padding(0,4)[SNew(SHorizontalBox)
+            + SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)[NameField]
+            + SHorizontalBox::Slot().AutoWidth().Padding(6,0,0,0)[Button(TEXT("Save name"),[this,NameField,Feedback]{
+                FString Message;
+                const bool Saved = GoffNet::SavePlayerName(NameField->GetText().ToString(),Message,LocalPC());
+                Feedback->SetText(FText::FromString(Message));
+                if (Saved) NameField->SetText(FText::FromString(GoffNet::LocalPlayerName()));
+            })]];
+        Box->AddSlot().AutoHeight()[Feedback];
         Box->AddSlot().AutoHeight().Padding(0,6)[ Button(TEXT("Graphics..."),[this,bPause]{ bGraphics=true; Rebuild(bPause); }) ];
         auto Toggle = [this](const TCHAR* Text,bool& Value)
         {

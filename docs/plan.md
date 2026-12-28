@@ -21,6 +21,12 @@ Two single-seat bikes park beside the Q5 in the driveway at 62 Alene. Mount from
 
 In a fresh AleneTown editor game run `-benchmark -fps=60 -seconds=44 -ExecCmds=GoffTestBike` and repeat with `-BuggyBaseline`. Compare BikeRun speeds before the forced roll at second 38 and check BikeRider visibility, height and dismount. Add `-BikePhoto` for a parked pose capture.
 
+## Preferred player name
+
+Open Settings from the main menu or Escape. Save name stores the nickname under [Player] in %LOCALAPPDATA%/OpenGoffstown/Preferences/settings.ini outside the install folder and requests a live rename. The server can refuse a banned name. The saved preference takes priority over the launcher name on later starts. With neither set, the game generates PlayerNNNN.
+
+Use 1 to 20 ASCII letters, digits, underscores or hyphens. Spaces become underscores. The limit matches Unreal login parsing. Run tools/test-player-name.ps1 for an isolated save and restart check. Verify the field at 720p and check name tags and chat from another client after renaming.
+
 ## Multiplayer and navigation (in testing)
 
 AleneTown has a north-up minimap with nearby players. Escape > Move minimap opens a placement preview. Click to save or Escape to cancel. The HUD section of settings.ini stores MapX and MapY in ten-thousandths of the available width and height so the position survives resolution changes. Test placement on foot and in vehicles at 720p and after restarting. Run `python gis/minimap.py` after rebuilding town-local.json to refresh the compiled road and building spans. Enter opens session chat, Enter sends and Escape cancels. Type / and Tab to complete /treecollision on or off. The alias /treecollison also works. Only the local host can change the session-wide setting. Collision starts enabled. The server limits messages to 160 characters and one per 750 ms.

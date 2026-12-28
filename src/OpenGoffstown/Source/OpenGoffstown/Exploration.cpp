@@ -45,6 +45,11 @@ AExplorationMode::AExplorationMode()
     HUDClass = AGoffHUD::StaticClass();
 }
 
+void AExplorationMode::ChangeName(AController* Other,const FString& Name,bool bRename)
+{
+    if (!bRename || GoffNet::CanRename(Name)) Super::ChangeName(Other,Name,bRename);
+}
+
 void AExplorationMode::PreLogin(const FString& Options,const FString& Address,const FUniqueNetIdRepl& UniqueId,FString& ErrorMessage)
 {
     Super::PreLogin(Options,Address,UniqueId,ErrorMessage);
