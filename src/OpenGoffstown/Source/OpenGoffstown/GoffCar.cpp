@@ -76,8 +76,8 @@ namespace
         Bike.BoomHeight=124;
         Bike.HeadX=218;   // headlight, in mesh units (scale .38): near the nose of the bike
         Bike.HeadZ=166;
-        Bike.TailX=-190;  // tail lamp, in mesh units: the back of the seat cowl
-        Bike.TailZ=142;
+        Bike.TailX=-208;  // tail lamp, in mesh units: the back of the seat cowl
+        Bike.TailZ=150;
         Bike.bBike=true;
         return Bike;
     }
@@ -235,16 +235,16 @@ AGoffCar::AGoffCar(const FObjectInitializer& Init, const FCarSpec& Spec) : Super
     // Bikes have one headlight on the centre line. Cars have a pair. Each car also has tail lamps that
     // glow dimly with the headlights and brightly under braking.
     static ConstructorHelpers::FObjectFinder<UStaticMesh> Lens(TEXT("/Engine/BasicShapes/Cube.Cube"));
-    const double TailAt = Spec.TailX != 0 ? Spec.TailX : -Spec.HeadX*.97, TailUp = Spec.TailX != 0 ? Spec.TailZ : Spec.HeadZ - 10;
+    const double TailAt = Spec.TailX != 0 ? Spec.TailX : -Spec.HeadX*.97, TailUp = Spec.TailX != 0 ? Spec.TailZ : Spec.HeadZ + 24;
     for (double Side : (Spec.bBike ? TArray<double>{0.} : TArray<double>{-60.,60.}))
     {
         const FString Name = FString::Printf(TEXT("Tail%d"),Side<0);
         auto* Glow = CreateDefaultSubobject<UPointLightComponent>(*(Name + TEXT("Glow")));
         Glow->SetupAttachment(GetMesh());
-        Glow->SetRelativeLocation(FVector(TailAt - 6,Side*.9,TailUp));
+        Glow->SetRelativeLocation(FVector(TailAt - 6,Side*1.05,TailUp));
         Glow->SetIntensityUnits(ELightUnits::Candelas);
         Glow->SetLightColor(FLinearColor(1.f,.02f,.02f));
-        Glow->SetAttenuationRadius(350);
+        Glow->SetAttenuationRadius(220);
         Glow->SetCastShadows(false);
         Glow->SetVisibility(false);
         TailGlows.Add(Glow);
@@ -253,7 +253,7 @@ AGoffCar::AGoffCar(const FObjectInitializer& Init, const FCarSpec& Spec) : Super
         Piece->SetStaticMesh(Lens.Object);
         Piece->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         Piece->SetCastShadow(false);
-        Piece->SetRelativeLocation(FVector(TailAt,Side*.9,TailUp));
+        Piece->SetRelativeLocation(FVector(TailAt,Side*1.05,TailUp));
         // 12 by 4 by 4 cm for a bike, wider on a car, in mesh units.
         Piece->SetRelativeScale3D(FVector(.04,Spec.bBike ? .07 : .22,.05)/Spec.Scale*1.f);
         TailLenses.Add(Piece);
@@ -264,10 +264,12 @@ AGoffCar::AGoffCar(const FObjectInitializer& Init, const FCarSpec& Spec) : Super
         Lamp->SetupAttachment(GetMesh());
         Lamp->SetRelativeLocation(FVector(Spec.HeadX,Spec.bBike ? Side*.15 : Side,Spec.HeadZ));
         Lamp->SetIntensityUnits(ELightUnits::Candelas);
-        Lamp->SetIntensity(30000);
-        Lamp->SetAttenuationRadius(4500);
-        Lamp->SetInnerConeAngle(12);
-        Lamp->SetOuterConeAngle(32);
+        Lamp->SetIntensity(45000);
+        Lamp->SetAttenuationRadius(10000);
+        Lamp->SetSourceRadius(6);
+        Lamp->SetSoftSourceRadius(25);
+        Lamp->SetInnerConeAngle(3);
+        Lamp->SetOuterConeAngle(42);
         Lamp->SetVisibility(false);
         Lamps.Add(Lamp);
     }
@@ -685,10 +687,10 @@ void AGoffCar::ApplyLamps()
     for (auto& Glow : TailGlows)
     {
         Glow->SetVisibility(State > 0);
-        Glow->SetIntensity(State == 2 ? 900.f : 60.f);
+        Glow->SetIntensity(State == 2 ? 220.f : 25.f);
     }
     for (auto& Paint : TailPaint)
-        if (Paint) Paint->SetVectorParameterValue(TEXT("Color"),State == 2 ? FLinearColor(1.f,.01f,.01f) : State == 1 ? FLinearColor(.28f,0.f,0.f) : FLinearColor(.04f,0.f,0.f));
+        if (Paint) Paint->SetVectorParameterValue(TEXT("Color"),State == 2 ? FLinearColor(.6f,.005f,.005f) : State == 1 ? FLinearColor(.2f,0.f,0.f) : FLinearColor(.04f,0.f,0.f));
 }
 
 void AGoffCar::PawnClientRestart()

@@ -387,7 +387,7 @@ AWalker::AWalker(const FObjectInitializer& Init)
     Beam->SetupAttachment(Boom); // At the head, so third person lights from the character, not the camera.
     Beam->SetRelativeLocation(FVector(22,14,-8));
     Beam->SetIntensityUnits(ELightUnits::Candelas);
-    Beam->SetIntensity(5000);
+    Beam->SetIntensity(2200);
     Beam->SetInnerConeAngle(6);
     Beam->SetOuterConeAngle(20);
     Beam->SetAttenuationRadius(4000);
