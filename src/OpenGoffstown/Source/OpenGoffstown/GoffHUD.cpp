@@ -206,7 +206,7 @@ void AGoffHUD::DrawHUD()
 
     if (auto* Events = GetWorld()->GetGameState<AGoffEvents>())
     {
-        if (Events->Active())
+        if (Events->Locked())
         {
             if (Walker->EventTeam) DrawRect(FLinearColor::White,W/2-2,H/2-2,4,4);
             return;

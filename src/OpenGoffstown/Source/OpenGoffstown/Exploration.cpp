@@ -931,7 +931,7 @@ void AWalker::PawnClientRestart() { Super::PawnClientRestart(); ApplyPreferredOu
 
 void AWalker::ServerUse_Implementation()
 {
-    if (auto* Events = GetWorld()->GetGameState<AGoffEvents>(); Events && Events->Active()) return;
+    if (auto* Events = GetWorld()->GetGameState<AGoffEvents>(); Events && Events->Locked()) return;
     // One click is one use: a held or repeated press must not get in and straight back out.
     const double Now = GetWorld()->GetTimeSeconds();
     if (bDowned || Now < NextUse) return;
@@ -1002,7 +1002,7 @@ void AWalker::ServerDrop_Implementation()
 
 void AWalker::ServerPrimary_Implementation()
 {
-    if (auto* Events = GetWorld()->GetGameState<AGoffEvents>(); Events && Events->Active())
+    if (auto* Events = GetWorld()->GetGameState<AGoffEvents>(); Events && Events->Locked())
     {
         if (!bDowned && !bSeated) Events->Fire(this);
         return;
@@ -1506,7 +1506,7 @@ void AWalker::ApplyDowned()
 
 void AWalker::ResolveStrike()
 {
-    if (auto* Events = GetWorld()->GetGameState<AGoffEvents>(); Events && Events->Active()) return;
+    if (auto* Events = GetWorld()->GetGameState<AGoffEvents>(); Events && Events->Locked()) return;
     const FItemDef* Item = Inventory->Held();
     if (!Item || Item->bLight) return;
     const FVector Start = GetPawnViewLocation();

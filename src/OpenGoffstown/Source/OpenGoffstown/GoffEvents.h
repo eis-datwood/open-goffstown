@@ -15,6 +15,8 @@ public:
     virtual void Tick(float Delta) override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     bool Active() const { return !EventId.IsNone(); }
+    // Paintball takes over hands, items and boarding; the Midnight Mission leaves them alone.
+    bool Locked() const { return EventId == TEXT("Paintball"); }
     FString StartPaintball(APlayerController* Host);
     FString StartMidnight(APlayerController* Host);
     void Caught(AWalker* Walker,class AGoffBear* Bear);
@@ -66,7 +68,7 @@ private:
     TMap<TWeakObjectPtr<AWalker>,FTransform> Origins;
     TSet<TWeakObjectPtr<AWalker>> GaveTorch;
     TArray<TWeakObjectPtr<class AGoffBear>> Bears;
-    UPROPERTY(Config) int32 BearCount = 6;
+    UPROPERTY(Config) int32 BearCount = 3;
     // Town-local centimeters, the driveway at 54 Alene Lane until the real Mountainview spot is mapped.
     UPROPERTY(Config) FVector MountainviewSpot = FVector(5900,16470,0);
     FVector StartAt = FVector::ZeroVector;

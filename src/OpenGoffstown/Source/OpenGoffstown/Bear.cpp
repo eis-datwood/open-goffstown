@@ -24,6 +24,7 @@ AGoffBear::AGoffBear()
     Move->MaxWalkSpeed = WalkSpeed;
     Move->MaxStepHeight = 45.f;
     Move->bOrientRotationToMovement = false;
+    Move->bRunPhysicsWithNoController = true;   // no controller drives a bear, so let it walk on its own
     Move->RotationRate = FRotator(0,70,0);
     Move->BrakingDecelerationWalking = 800.f;
     GetMesh()->SetRelativeLocation(FVector(0,0,-135));
@@ -39,13 +40,13 @@ AGoffBear::AGoffBear()
         Eye->SetStaticMesh(Ball.Object);
         Eye->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         Eye->SetCastShadow(false);
-        Eye->SetRelativeScale3D(FVector(.05f));
+        Eye->SetRelativeScale3D(FVector(.03f));
         auto* Glow = CreateDefaultSubobject<UPointLightComponent>(Left ? TEXT("GlowL") : TEXT("GlowR"));
         Glow->SetupAttachment(Eye);
         Glow->SetIntensityUnits(ELightUnits::Candelas);
-        Glow->SetIntensity(40.f);
+        Glow->SetIntensity(1.2f);
         Glow->SetLightColor(FLinearColor(1.f,.03f,.02f));
-        Glow->SetAttenuationRadius(300.f);
+        Glow->SetAttenuationRadius(60.f);
         Glow->SetCastShadows(false);
         (Left ? EyeL : EyeR) = Eye;
         (Left ? GlowL : GlowR) = Glow;
