@@ -68,6 +68,7 @@ void AGoffBear::BeginPlay()
         for (const TCHAR* Clip : {TEXT("Grab1"),TEXT("Grab2")})
             Grabs.Add(LoadObject<UAnimSequence>(nullptr,*FString::Printf(TEXT("/Game/OpenGoffstown/PrivateFalseBear/SK_FalseBear_%s_Anim.SK_FalseBear_%s_Anim"),Clip,Clip)));
         ApplyGrab();
+        ApplyEyes();
         GetMesh()->bPauseAnims = false;
         const FAttachmentTransformRules Rules(EAttachmentRule::SnapToTarget,EAttachmentRule::SnapToTarget,EAttachmentRule::KeepRelative,false);
         EyeL->AttachToComponent(GetMesh(),Rules,TEXT("eye_L"));
@@ -86,6 +87,13 @@ void AGoffBear::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetim
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(AGoffBear,Grab);
+    DOREPLIFETIME(AGoffBear,bHunting);
+}
+
+void AGoffBear::ApplyEyes()
+{
+    for (auto* Eye : {EyeL.Get(),EyeR.Get()}) if (Eye) Eye->SetVisibility(bHunting,true);
+    for (auto* Glow : {GlowL.Get(),GlowR.Get()}) if (Glow) Glow->SetVisibility(bHunting);
 }
 
 void AGoffBear::ApplyGrab()
@@ -129,6 +137,7 @@ void AGoffBear::Tick(float Delta)
     const FVector Here = GetActorLocation();
     AWalker* Prey = Target();
     float Want;
+    SetHunting(Prey != nullptr);
     if (Prey)
     {
         const FVector To = Prey->GetActorLocation() - Here;
@@ -140,6 +149,7 @@ void AGoffBear::Tick(float Delta)
     {
         // Nobody close: stand where it is until someone walks into range.
         LastSpot = Here; StuckTimer = 0;
+        SetHunting(false);
         if (Grab) { Grab = 0; ApplyGrab(); }
         return;
     }
@@ -147,7 +157,7 @@ void AGoffBear::Tick(float Delta)
     // Close enough to grab: pick one of the two reaching loops at random, and pick again now and then.
     {
         const float Gap = FVector::Dist2D(Prey->GetActorLocation(),Here);
-        const uint8 Wanted = Gap < (Grab ? 520.f : 380.f) ? ((Grab && Now < RerollAt) ? Grab : (uint8)FMath::RandRange(1,2)) : 0;
+        const uint8 Wanted = Gap < (Grab ? 800.f : 620.f) ? ((Grab && Now < RerollAt) ? Grab : (uint8)FMath::RandRange(1,2)) : 0;
         if (Wanted != Grab)
         {
             if (Wanted) RerollAt = Now + FMath::FRandRange(2.f,4.f);

@@ -32,6 +32,10 @@ private:
     // 0 walking, 1 or 2 reaching for the target with that grabbing loop.
     UPROPERTY(ReplicatedUsing=ApplyGrab) uint8 Grab = 0;
     UFUNCTION() void ApplyGrab();
+    // The eyes only light while the bear has a target.
+    UPROPERTY(ReplicatedUsing=ApplyEyes) bool bHunting = false;
+    UFUNCTION() void ApplyEyes();
+    void SetHunting(bool On) { if (On != bHunting) { bHunting = On; ApplyEyes(); } }
     double RerollAt = 0;
     // Steering memory, server only.
     float Veer = 0, VeerUntil = 0, StuckTimer = 0;
