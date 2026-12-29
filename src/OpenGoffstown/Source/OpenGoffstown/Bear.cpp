@@ -69,7 +69,8 @@ void AGoffBear::BeginPlay()
         const FAttachmentTransformRules Rules(EAttachmentRule::SnapToTarget,EAttachmentRule::SnapToTarget,EAttachmentRule::KeepRelative,false);
         EyeL->AttachToComponent(GetMesh(),Rules,TEXT("eye_L"));
         EyeR->AttachToComponent(GetMesh(),Rules,TEXT("eye_R"));
-        EyeL->SetRelativeScale3D(FVector(.04f)); EyeR->SetRelativeScale3D(FVector(.04f));   // 4 cm, whatever scale the bone carries
+        // The rig's bones carry a large scale, so the eyes keep their own world size.
+        for (auto* Eye : {EyeL.Get(),EyeR.Get()}) { Eye->SetUsingAbsoluteScale(true); Eye->SetWorldScale3D(FVector(.04f)); }
     }
     if (auto* Glass = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/OpenGoffstown/PrivateFalseBear/M_BearEye.M_BearEye")))
     {
