@@ -20,6 +20,7 @@ public:
     double CatchCooldownUntil = 0;
     static constexpr float WalkSpeed = 250.f;
     static constexpr float CatchRadius = 140.f;
+    static constexpr float NoticeRange = 2800.f;   // a player must come this close before it moves
 private:
     UPROPERTY() TObjectPtr<UStaticMeshComponent> EyeL;
     UPROPERTY() TObjectPtr<UStaticMeshComponent> EyeR;

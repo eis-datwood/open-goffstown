@@ -28,13 +28,14 @@ AGoffBear::AGoffBear()
     Move->RotationRate = FRotator(0,70,0);
     Move->BrakingDecelerationWalking = 800.f;
     GetMesh()->SetRelativeLocation(FVector(0,0,-135));
+    GetMesh()->SetRelativeRotation(FRotator(0,-90,0));   // the rig faces its own +Y
     GetMesh()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     GetMesh()->SetAnimationMode(EAnimationMode::AnimationSingleNode);
     GetMesh()->bPauseAnims = false;
     static ConstructorHelpers::FObjectFinder<UStaticMesh> Ball(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
     for (bool Left : {true,false})
     {
-        const FName Bone = Left ? TEXT("eye.L") : TEXT("eye.R");
+        const FName Bone = Left ? TEXT("eye_L") : TEXT("eye_R");
         auto* Eye = CreateDefaultSubobject<UStaticMeshComponent>(Left ? TEXT("EyeL") : TEXT("EyeR"));
         Eye->SetupAttachment(GetMesh(),Bone);
         Eye->SetStaticMesh(Ball.Object);
@@ -66,8 +67,8 @@ void AGoffBear::BeginPlay()
         if (Walk) GetMesh()->PlayAnimation(Walk,true);
         GetMesh()->bPauseAnims = false;
         const FAttachmentTransformRules Rules(EAttachmentRule::SnapToTarget,false);
-        EyeL->AttachToComponent(GetMesh(),Rules,TEXT("eye.L"));
-        EyeR->AttachToComponent(GetMesh(),Rules,TEXT("eye.R"));
+        EyeL->AttachToComponent(GetMesh(),Rules,TEXT("eye_L"));
+        EyeR->AttachToComponent(GetMesh(),Rules,TEXT("eye_R"));
     }
     if (auto* Glass = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/OpenGoffstown/PrivateFalseBear/M_BearEye.M_BearEye")))
     {
@@ -84,7 +85,7 @@ AWalker* AGoffBear::Target() const
     {
         if (!It->GetController() || It->GetAttachParentActor() || It->Ride.IsValid() || It->IsDowned()) continue;
         const double Dist = FVector::Dist2D(It->GetActorLocation(),GetActorLocation());
-        if (Dist < BestDist) { BestDist = Dist; Best = *It; }
+        if (Dist < BestDist && Dist < NoticeRange) { BestDist = Dist; Best = *It; }
     }
     return Best;
 }
@@ -120,8 +121,9 @@ void AGoffBear::Tick(float Delta)
     }
     else
     {
-        if (Now > WanderUntil) { WanderYaw = FMath::FRandRange(-180.f,180.f); WanderUntil = Now + FMath::FRandRange(3.f,7.f); }
-        Want = WanderYaw;
+        // Nobody close: stand where it is until someone walks into range.
+        LastSpot = Here; StuckTimer = 0;
+        return;
     }
 
     // Feel ahead. When the way is shut, pick the clearer side and hold that turn for a moment, so the

@@ -40,6 +40,7 @@ for i, (ch, pin, prop, sampler) in enumerate(chans):
     node.texture = tex
     node.sampler_type = sampler
     lib.connect_material_property(node, pin, prop)
+mat.set_editor_property("used_with_skeletal_mesh", True)
 lib.recompile_material(mat)
 assets.save_loaded_asset(mat)
 
