@@ -16,6 +16,7 @@ public:
     AGoffBear();
     virtual void BeginPlay() override;
     virtual void Tick(float Delta) override;
+    virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     // Where the last catch happened, so the event can send the bear off after it.
     double CatchCooldownUntil = 0;
     static constexpr float WalkSpeed = 250.f;
@@ -27,6 +28,11 @@ private:
     UPROPERTY() TObjectPtr<class UPointLightComponent> GlowL;
     UPROPERTY() TObjectPtr<class UPointLightComponent> GlowR;
     UPROPERTY() TObjectPtr<class UAnimSequence> Walk;
+    UPROPERTY() TArray<TObjectPtr<class UAnimSequence>> Grabs;
+    // 0 walking, 1 or 2 reaching for the target with that grabbing loop.
+    UPROPERTY(ReplicatedUsing=ApplyGrab) uint8 Grab = 0;
+    UFUNCTION() void ApplyGrab();
+    double RerollAt = 0;
     // Steering memory, server only.
     float Veer = 0, VeerUntil = 0, StuckTimer = 0;
     FVector LastSpot = FVector::ZeroVector;

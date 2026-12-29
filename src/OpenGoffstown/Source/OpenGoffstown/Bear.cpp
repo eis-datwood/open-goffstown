@@ -9,6 +9,7 @@
 #include "Engine/SkeletalMesh.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "EngineUtils.h"
+#include "Net/UnrealNetwork.h"
 
 AGoffBear::AGoffBear()
 {
@@ -64,7 +65,9 @@ void AGoffBear::BeginPlay()
         if (auto* Paint = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/OpenGoffstown/PrivateFalseBear/M_FalseBear.M_FalseBear")))
             GetMesh()->SetMaterial(0,Paint);
         Walk = LoadObject<UAnimSequence>(nullptr,TEXT("/Game/OpenGoffstown/PrivateFalseBear/SK_FalseBear_Anim.SK_FalseBear_Anim"));
-        if (Walk) GetMesh()->PlayAnimation(Walk,true);
+        for (const TCHAR* Clip : {TEXT("Grab1"),TEXT("Grab2")})
+            Grabs.Add(LoadObject<UAnimSequence>(nullptr,*FString::Printf(TEXT("/Game/OpenGoffstown/PrivateFalseBear/SK_FalseBear_%s_Anim.SK_FalseBear_%s_Anim"),Clip,Clip)));
+        ApplyGrab();
         GetMesh()->bPauseAnims = false;
         const FAttachmentTransformRules Rules(EAttachmentRule::SnapToTarget,EAttachmentRule::SnapToTarget,EAttachmentRule::KeepRelative,false);
         EyeL->AttachToComponent(GetMesh(),Rules,TEXT("eye_L"));
@@ -77,6 +80,18 @@ void AGoffBear::BeginPlay()
         EyeL->SetMaterial(0,Glass);
         EyeR->SetMaterial(0,Glass);
     }
+}
+
+void AGoffBear::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+    Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+    DOREPLIFETIME(AGoffBear,Grab);
+}
+
+void AGoffBear::ApplyGrab()
+{
+    UAnimSequence* Clip = Grab > 0 && Grabs.IsValidIndex(Grab-1) && Grabs[Grab-1] ? Grabs[Grab-1].Get() : Walk.Get();
+    if (Clip && GetMesh()->GetSkeletalMeshAsset()) GetMesh()->PlayAnimation(Clip,true);
 }
 
 AWalker* AGoffBear::Target() const
@@ -125,7 +140,24 @@ void AGoffBear::Tick(float Delta)
     {
         // Nobody close: stand where it is until someone walks into range.
         LastSpot = Here; StuckTimer = 0;
+        if (Grab) { Grab = 0; ApplyGrab(); }
         return;
+    }
+
+    // Close enough to grab: pick one of the two reaching loops at random, and pick again now and then.
+    {
+        const float Gap = FVector::Dist2D(Prey->GetActorLocation(),Here);
+        const uint8 Wanted = Gap < (Grab ? 520.f : 380.f) ? ((Grab && Now < RerollAt) ? Grab : (uint8)FMath::RandRange(1,2)) : 0;
+        if (Wanted != Grab)
+        {
+            if (Wanted) RerollAt = Now + FMath::FRandRange(2.f,4.f);
+            Grab = Wanted; ApplyGrab();
+        }
+        else if (Grab && Now >= RerollAt)
+        {
+            RerollAt = Now + FMath::FRandRange(2.f,4.f);
+            Grab = (uint8)FMath::RandRange(1,2); ApplyGrab();
+        }
     }
 
     // Feel ahead. When the way is shut, pick the clearer side and hold that turn for a moment, so the

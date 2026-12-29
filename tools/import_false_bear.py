@@ -66,3 +66,18 @@ lib.connect_material_property(glow, "", u.MaterialProperty.MP_EMISSIVE_COLOR)
 lib.recompile_material(eye)
 assets.save_loaded_asset(eye)
 u.log("FalseBear import complete")
+
+# Grab loops share the bear's skeleton. Each FBX carries a copy of the mesh; only the animation is kept.
+skeleton = assets.load_asset(dest+"/SK_FalseBear_Skeleton")
+for clip in ("Grab1", "Grab2"):
+    if assets.does_asset_exist(dest+"/SK_FalseBear_"+clip+"_Anim"): continue
+    o = u.FbxImportUI()
+    o.import_mesh = True
+    o.import_as_skeletal = True
+    o.import_animations = True
+    o.import_materials = o.import_textures = False
+    o.skeleton = skeleton
+    load_file(root/("assets-private/falsebear/export/FalseBear_%s.fbx" % clip), "SK_FalseBear_"+clip, o)
+    for name in assets.list_assets(dest):
+        u.log("FalseBear asset " + name)
+u.log("FalseBear grabs imported")
