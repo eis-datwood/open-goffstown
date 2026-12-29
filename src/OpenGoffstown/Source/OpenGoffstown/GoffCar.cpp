@@ -9,6 +9,8 @@
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/SpotLightComponent.h"
+#include "Components/PointLightComponent.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "Engine/SkeletalMesh.h"
@@ -74,6 +76,8 @@ namespace
         Bike.BoomHeight=124;
         Bike.HeadX=218;   // headlight, in mesh units (scale .38): near the nose of the bike
         Bike.HeadZ=166;
+        Bike.TailX=-190;  // tail lamp, in mesh units: the back of the seat cowl
+        Bike.TailZ=142;
         Bike.bBike=true;
         return Bike;
     }
@@ -228,7 +232,33 @@ AGoffCar::AGoffCar(const FObjectInitializer& Init, const FCarSpec& Spec) : Super
     Eyes->PostProcessSettings.bOverride_MotionBlurAmount = true;
     Eyes->PostProcessSettings.MotionBlurAmount = 0;
 
-    for (double Side : {-60.,60.})
+    // Bikes have one headlight on the centre line. Cars have a pair. Each car also has tail lamps that
+    // glow dimly with the headlights and brightly under braking.
+    static ConstructorHelpers::FObjectFinder<UStaticMesh> Lens(TEXT("/Engine/BasicShapes/Cube.Cube"));
+    const double TailAt = Spec.TailX != 0 ? Spec.TailX : -Spec.HeadX*.97, TailUp = Spec.TailX != 0 ? Spec.TailZ : Spec.HeadZ - 10;
+    for (double Side : (Spec.bBike ? TArray<double>{0.} : TArray<double>{-60.,60.}))
+    {
+        const FString Name = FString::Printf(TEXT("Tail%d"),Side<0);
+        auto* Glow = CreateDefaultSubobject<UPointLightComponent>(*(Name + TEXT("Glow")));
+        Glow->SetupAttachment(GetMesh());
+        Glow->SetRelativeLocation(FVector(TailAt - 6,Side*.9,TailUp));
+        Glow->SetIntensityUnits(ELightUnits::Candelas);
+        Glow->SetLightColor(FLinearColor(1.f,.02f,.02f));
+        Glow->SetAttenuationRadius(350);
+        Glow->SetCastShadows(false);
+        Glow->SetVisibility(false);
+        TailGlows.Add(Glow);
+        auto* Piece = CreateDefaultSubobject<UStaticMeshComponent>(*(Name + TEXT("Lens")));
+        Piece->SetupAttachment(GetMesh());
+        Piece->SetStaticMesh(Lens.Object);
+        Piece->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Piece->SetCastShadow(false);
+        Piece->SetRelativeLocation(FVector(TailAt,Side*.9,TailUp));
+        // 12 by 4 by 4 cm for a bike, wider on a car, in mesh units.
+        Piece->SetRelativeScale3D(FVector(.04,Spec.bBike ? .07 : .22,.05)/Spec.Scale*1.f);
+        TailLenses.Add(Piece);
+    }
+    for (double Side : (Spec.bBike ? TArray<double>{0.} : TArray<double>{-60.,60.}))
     {
         USpotLightComponent* Lamp = CreateDefaultSubobject<USpotLightComponent>(*FString::Printf(TEXT("Lamp%d"),Side<0));
         Lamp->SetupAttachment(GetMesh());
@@ -249,6 +279,7 @@ void AGoffCar::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetime
     DOREPLIFETIME(AGoffCar,Driver);
     DOREPLIFETIME(AGoffCar,Passenger);
     DOREPLIFETIME(AGoffCar,bLamps);
+    DOREPLIFETIME(AGoffCar,bBraking);
 }
 
 float AGoffCar::SpeedKmh() const { return FMath::Abs(GetVehicleMovement()->GetForwardSpeed())*.036f; }
@@ -425,9 +456,15 @@ void AGoffCar::Tick(float Delta)
         Move->SetSteeringInput(SteerNow);
         const auto* GI = Cast<UGoffGameInstance>(GetGameInstance());
         Move->SetHandbrakeInput(bHand || (Controller && GI && GI->IsMenuOpen()));
+        if (HasAuthority())
+        {
+            const bool bStopping = Braking > .05f || bHand;
+            if (bStopping != bBraking) { bBraking = bStopping; ApplyLamps(); }
+        }
     }
     else if (!GetController() && !IsValid(Driver))
     {
+        if (HasAuthority() && bBraking) { bBraking = false; ApplyLamps(); }
         // Parked and empty: every wheel locked, so a push or a bump cannot spin them freely.
         auto* Move = GetVehicleMovement();
         Move->SetThrottleInput(0); Move->SetSteeringInput(0);
@@ -584,6 +621,7 @@ void AGoffCar::BeginPlay()
     GetVehicleMovement()->SetRequiresControllerForInputs(!HasAuthority());
     Super::BeginPlay();
     UpdateChase(0);
+    ApplyLamps();
     Home = GetActorTransform();   // where it was parked, for the return key
     GetMesh()->BodyInstance.bNotifyRigidBodyCollision = true;
     GetMesh()->OnComponentHit.AddDynamic(this,&AGoffCar::LogHit);
@@ -629,7 +667,29 @@ void AGoffCar::NetCommand(int32 Which)
 
 void AGoffCar::Lights() { ServerLamps(!bLamps); }
 void AGoffCar::ServerLamps_Implementation(bool On) { bLamps = On; ApplyLamps(); }
-void AGoffCar::ApplyLamps() { for (auto& Lamp : Lamps) Lamp->SetVisibility(bLamps); }
+void AGoffCar::ApplyLamps()
+{
+    for (auto& Lamp : Lamps) Lamp->SetVisibility(bLamps);
+    // Tail lamps: off, dim running lamps with the headlights, bright when the brakes are on.
+    const int32 State = bBraking ? 2 : bLamps ? 1 : 0;
+    if (TailPaint.IsEmpty() && GetNetMode() != NM_DedicatedServer)
+    {
+        auto* Base = LoadObject<UMaterialInterface>(nullptr,TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+        for (auto& Piece : TailLenses)
+        {
+            auto* Paint = Base ? UMaterialInstanceDynamic::Create(Base,this) : nullptr;
+            if (Paint) Piece->SetMaterial(0,Paint);
+            TailPaint.Add(Paint);
+        }
+    }
+    for (auto& Glow : TailGlows)
+    {
+        Glow->SetVisibility(State > 0);
+        Glow->SetIntensity(State == 2 ? 900.f : 60.f);
+    }
+    for (auto& Paint : TailPaint)
+        if (Paint) Paint->SetVectorParameterValue(TEXT("Color"),State == 2 ? FLinearColor(1.f,.01f,.01f) : State == 1 ? FLinearColor(.28f,0.f,0.f) : FLinearColor(.04f,0.f,0.f));
+}
 
 void AGoffCar::PawnClientRestart()
 {

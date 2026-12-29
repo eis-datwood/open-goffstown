@@ -42,6 +42,7 @@ struct FCarSpec
     double TireYaw;   // left tires; right tires are turned 180 more
     bool bCustomAxles = false;
     bool bBike = false;
+    double TailX = 0, TailZ = 0;   // tail lamps in mesh units; zero puts them just inside the rear of the headlight position
 };
 
 // A drivable off-road car. The player walks up and right-clicks to get in; F or right
@@ -111,6 +112,10 @@ private:
     UPROPERTY() TObjectPtr<class USpringArmComponent> Boom;
     UPROPERTY() TObjectPtr<class UCameraComponent> Eyes;
     UPROPERTY() TArray<TObjectPtr<class USpotLightComponent>> Lamps;
+    UPROPERTY() TArray<TObjectPtr<class UPointLightComponent>> TailGlows;
+    UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> TailLenses;
+    UPROPERTY() TArray<TObjectPtr<class UMaterialInstanceDynamic>> TailPaint;
+    UPROPERTY(ReplicatedUsing=ApplyLamps) bool bBraking = false;
     UPROPERTY(Replicated) TObjectPtr<AWalker> Driver;
     UPROPERTY(Replicated) TObjectPtr<AWalker> Passenger;
     UPROPERTY(ReplicatedUsing=ApplyLamps) bool bLamps = false;
