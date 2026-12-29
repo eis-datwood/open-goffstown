@@ -990,17 +990,19 @@ void AWalker::ServerPrimary_Implementation()
     const double Now = GetWorld()->GetTimeSeconds();
     if (!Item || Now < NextSwing || Climbing || bSeated || bDowned) return;
     NextSwing = Now + Item->Cooldown;
-    if (Inventory->GetHeldId() == TEXT("ladder"))
+    const FName Held = Inventory->GetHeldId();
+    if (Held == TEXT("ladder") || Held.IsNone())
     {
-        // Left click on a placed ladder takes it back. Anywhere else it leans the ladder where you aim.
+        // Left click on a placed ladder takes it back (empty hands or a ladder in hand). With a ladder
+        // in hand, anywhere else leans it where you aim.
         if (AGoffLadder* Placed = FocusedLadder())
         {
             for (TActorIterator<AWalker> Other(GetWorld());Other;++Other) if (Other->Climbing == Placed) return;
             Inventory->Add(TEXT("ladder"));
             Placed->Destroy();
+            return;
         }
-        else PlaceLadder();
-        return;
+        if (Held == TEXT("ladder")) { PlaceLadder(); return; }
     }
     if (Item->bLight)
     {

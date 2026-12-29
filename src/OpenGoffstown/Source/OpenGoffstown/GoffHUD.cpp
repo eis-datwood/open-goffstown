@@ -212,7 +212,7 @@ void AGoffHUD::DrawHUD()
         const bool bHoldingLadder = Walker->GetInventory()->GetHeldId() == TEXT("ladder");
         FString Hint;
         if (Walker->IsClimbing()) Hint = TEXT("W / S: climb   Right click: let go");
-        else if (Walker->FocusedLadder()) Hint = bHoldingLadder ? TEXT("Right click: climb   Left click: pick up ladder") : TEXT("Right click: climb ladder");
+        else if (Walker->FocusedLadder()) Hint = bHoldingLadder || Walker->GetInventory()->GetHeldId().IsNone() ? TEXT("Right click: climb   Left click: pick up ladder") : TEXT("Right click: climb ladder");
         else if (bHoldingLadder) Hint = TEXT("Left click: lean the ladder where you aim");
         if (!Hint.IsEmpty())
         {
