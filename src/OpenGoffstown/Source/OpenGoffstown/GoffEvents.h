@@ -26,7 +26,14 @@ public:
     UPROPERTY(Replicated) int32 Goal = 0;
     UPROPERTY(Replicated) FString Result;
     UPROPERTY(Replicated) double ResultUntil = 0;
+    // Town clock, hours 0 to 24. Negative leaves the map's own daylight alone.
+    UPROPERTY(ReplicatedUsing=ApplyClock) float ClockHours = -1.f;
+    void SetClock(float Hours) { ClockHours = FMath::Clamp(Hours,0.f,23.99f); ForceNetUpdate(); ApplyClock(); }
 private:
+    UFUNCTION() void ApplyClock();
+    float SunBase = -1, SkyBase = -1, SunYaw = 0;
+    UPROPERTY(Transient) TObjectPtr<class ADirectionalLight> Moon;
+    UPROPERTY(Transient) TObjectPtr<class APostProcessVolume> NightGrade;
     struct FBall
     {
         TWeakObjectPtr<AWalker> Shooter;

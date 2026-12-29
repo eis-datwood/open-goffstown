@@ -281,6 +281,7 @@ namespace
     const FString TreeCommand = TEXT("/treecollision");
     const FString TreeAlias = TEXT("/treecollison");
     const FString Usage = TEXT("/treecollision on | off");
+    const FString TimeUsage = TEXT("Usage   /timeset 2100  (24 hour time: 0000 to 2359)");
 }
 
 void AGoffController::UpdateHint(const FText& Text)
@@ -290,7 +291,9 @@ void AGoffController::UpdateHint(const FText& Text)
     FString Hint = TEXT("SESSION     Enter to send     / commands     Esc to close");
     if (Typed.StartsWith(TEXT("/")))
     {
-        Hint = TEXT("Unknown command    ") + Usage;
+        Hint = TEXT("Unknown command    ") + Usage + TEXT("    /timeset 2100");
+        if (Typed.StartsWith(TEXT("/time"))) { Completion = TEXT("/timeset "); Hint = TEXT("/timeset 2100  (24 hour time)    Tab to complete"); }
+        else
         if (TreeCommand.StartsWith(Typed) || TreeAlias.StartsWith(Typed))
         {
             Completion = TreeCommand + TEXT(" ");
@@ -433,6 +436,20 @@ void AGoffController::ServerChat_Implementation(const FString& Body)
     {
         TArray<FString> Words;
         Message.ToLower().ParseIntoArrayWS(Words);
+        if (Words.Num() && Words[0] == TEXT("/timeset"))
+        {
+            if (!IsLocalController()) { ClientChat(TEXT("Only the host can set the time.")); return; }
+            FString Digits;
+            if (Words.Num() == 2) for (TCHAR C : Words[1]) if (FChar::IsDigit(C)) Digits.AppendChar(C); else if (C != ':') { Digits.Reset(); break; }
+            const int32 Number = Digits.IsEmpty() || Digits.Len() > 4 ? -1 : FCString::Atoi(*Digits);
+            const int32 Hour = Digits.Len() <= 2 ? Number : Number/100, Minute = Digits.Len() <= 2 ? 0 : Number%100;
+            auto* Clock = GetWorld()->GetGameState<AGoffEvents>();
+            if (Number < 0 || Hour > 23 || Minute > 59 || !Clock) { ClientChat(TimeUsage); return; }
+            Clock->SetClock(Hour + Minute/60.f);
+            for (auto It=GetWorld()->GetPlayerControllerIterator(); It; ++It)
+                if (auto* Target=Cast<AGoffController>(It->Get())) Target->ClientChat(FString::Printf(TEXT("The time is %02d:%02d"),Hour,Minute));
+            return;
+        }
         if (Words.Num()!=2 || (Words[0]!=TreeCommand && Words[0]!=TreeAlias) ||
             (Words[1]!=TEXT("on") && Words[1]!=TEXT("off")))
         {

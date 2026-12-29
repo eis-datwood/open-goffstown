@@ -23,6 +23,10 @@ Inactive multiplayer windows request at most 60 percent screen resolution and 45
 
 Run tools/test-paintball.ps1 with the default rules and a built editor. Also test the window at 720p, blocked shots, friendly fire, rapid clicks, crouching, late join, disconnect, cancellation, repeat rounds and inventory restoration with a lit flashlight.
 
+## Time of day
+
+`AGoffEvents::ClockHours` (replicated, negative means unset) is set by the host with `/timeset HHMM`. `ApplyClock` moves the map directional light along a noon-high arc, sets the sky light, adds a runtime moon light (not the atmosphere sun, so the sky stays dark) and an unbound post process volume that lowers exposure at night. The clock does not advance by itself and street and house lights are not tied to it yet. Check the night look in play and tune the moon strength and exposure bias.
+
 ## Ladder
 
 A Quixel Megascans ladder (private import in `PrivateLadder`, made by `tools/import_ladder.py`) hangs on the back wall of the 62 Alene garage as a pickup. The server places it (`AWalker::PlaceLadder`): it traces from the eye, leans the ladder at 75 degrees against the surface hit, finds the ground by tracing down, and stacks full-size 258 cm mesh segments up to 13 m so the top reaches 70 cm above the top edge of the wall (found by tracing up the wall). Climbing is flying movement along the foot to top line (`AWalker::Tick`), with the capsule held 46 cm off the ladder. At the top the server looks for a surface past the end (a roof or ledge) and steps the player onto it. Still to check in play: the garage position, net correction while climbing as a client, and roof-edge landings on each house.

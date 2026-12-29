@@ -10,6 +10,11 @@
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "EngineUtils.h"
+#include "Engine/DirectionalLight.h"
+#include "Engine/SkyLight.h"
+#include "Engine/PostProcessVolume.h"
+#include "Components/DirectionalLightComponent.h"
+#include "Components/SkyLightComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Net/UnrealNetwork.h"
 
@@ -22,6 +27,7 @@ void AGoffEvents::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifet
     DOREPLIFETIME(AGoffEvents,Goal);
     DOREPLIFETIME(AGoffEvents,Result);
     DOREPLIFETIME(AGoffEvents,ResultUntil);
+    DOREPLIFETIME(AGoffEvents,ClockHours);
 }
 
 namespace
@@ -297,4 +303,58 @@ void AGoffEvents::PaintImpact_Implementation(AActor* MovingTarget,FVector_NetQua
     Mark->SetFadeScreenSize(.001f);
     Mark->SetFadeOut(4.f,2.f,false);
     Marks.Add(Mark);
+}
+
+// Moves the map's sun for the town clock and adds a dim blue moon for the night hours. Runs on every
+// machine that draws the world. The sun is 90 degrees up at noon and on the horizon at 06:00 and 18:00.
+void AGoffEvents::ApplyClock()
+{
+    if (ClockHours < 0 || GetNetMode() == NM_DedicatedServer) return;
+    UWorld* World = GetWorld();
+    ADirectionalLight* Sun = nullptr;
+    for (TActorIterator<ADirectionalLight> It(World);It;++It) if (*It != Moon) { Sun = *It; break; }
+    if (!Sun) return;
+    UDirectionalLightComponent* SunLight = Cast<UDirectionalLightComponent>(Sun->GetLightComponent());
+    if (SunBase < 0) { SunBase = SunLight->Intensity; SunYaw = Sun->GetActorRotation().Yaw; }
+    const double H = ClockHours;
+    const double Elevation = 90 - 15*FMath::Abs(H - 12);
+    const double MoonHour = H < 12 ? H + 12 : H - 12;
+    const double MoonElevation = 90 - 15*FMath::Abs(MoonHour - 12);
+    auto Ramp = [](double Value,double From,double To) { return FMath::SmoothStep(0.,1.,FMath::Clamp((Value-From)/(To-From),0.,1.)); };
+    Sun->SetActorRotation(FRotator(-Elevation,SunYaw + (H < 12 ? 0 : 180),0));
+    SunLight->SetIntensity(SunBase*Ramp(Elevation,-1,7));
+    if (!Moon)
+    {
+        FActorSpawnParameters Params;
+        Params.bDeferConstruction = true;
+        Moon = World->SpawnActor<ADirectionalLight>(FVector::ZeroVector,FRotator::ZeroRotator,Params);
+        if (Moon)
+        {
+            Moon->GetRootComponent()->SetMobility(EComponentMobility::Movable);
+            auto* Light = Cast<UDirectionalLightComponent>(Moon->GetLightComponent());
+            Light->SetAtmosphereSunLight(false);   // lights the ground only: the sky stays dark
+            Light->SetLightColor(FLinearColor(.55f,.68f,1.f));
+            Moon->FinishSpawning(FTransform::Identity);
+        }
+    }
+    if (Moon)
+    {
+        Moon->SetActorRotation(FRotator(-MoonElevation,SunYaw + (MoonHour < 12 ? 0 : 180),0));
+        Moon->GetLightComponent()->SetIntensity(SunBase*.045*Ramp(MoonElevation,0,10)*Ramp(-Elevation,-4,6));
+    }
+    const double Night = 1 - Ramp(Elevation,-6,6);
+    for (TActorIterator<ASkyLight> It(World);It;++It)
+    {
+        if (SkyBase < 0) SkyBase = It->GetLightComponent()->Intensity;
+        It->GetLightComponent()->SetIntensity(SkyBase*(.1 + .9*(1 - Night)));
+        It->GetLightComponent()->RecaptureSky();
+        break;
+    }
+    // Eye adaptation would otherwise lift the dark back up to daylight.
+    if (!NightGrade)
+    {
+        NightGrade = World->SpawnActor<APostProcessVolume>();
+        if (NightGrade) { NightGrade->bUnbound = true; NightGrade->Settings.bOverride_AutoExposureBias = true; }
+    }
+    if (NightGrade) NightGrade->Settings.AutoExposureBias = -2.5f*Night;
 }
