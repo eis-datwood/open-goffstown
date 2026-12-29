@@ -19,6 +19,11 @@ public:
     bool Locked() const { return EventId == TEXT("Paintball"); }
     FString StartPaintball(APlayerController* Host);
     FString StartMidnight(APlayerController* Host);
+    // Every event begins with a 3, 2, 1 on all screens, then the given start runs.
+    FString Countdown(APlayerController* Host,const FString& Title,FString (AGoffEvents::*Start)(APlayerController*));
+    UPROPERTY(Replicated) FString CountTitle;
+    UPROPERTY(Replicated) double CountStart = 0;
+    static constexpr double CountSeconds = 3.0;
     void Caught(AWalker* Walker,class AGoffBear* Bear);
     // Midnight Mission: where the players are headed and how many times they were caught.
     UPROPERTY(Replicated) FVector_NetQuantize Destination = FVector::ZeroVector;
@@ -65,6 +70,7 @@ private:
     TArray<TWeakObjectPtr<class UDecalComponent>> Marks;
     UPROPERTY(Transient) TObjectPtr<class UMaterialInterface> PaintMaterial;
     float ClockBefore = -1.f;
+    FTimerHandle CountTimer;
     TMap<TWeakObjectPtr<AWalker>,FTransform> Origins;
     TSet<TWeakObjectPtr<AWalker>> GaveTorch;
     TArray<TWeakObjectPtr<class AGoffBear>> Bears;

@@ -32,6 +32,8 @@ void AGoffEvents::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifet
     DOREPLIFETIME(AGoffEvents,ClockHours);
     DOREPLIFETIME(AGoffEvents,Destination);
     DOREPLIFETIME(AGoffEvents,Catches);
+    DOREPLIFETIME(AGoffEvents,CountTitle);
+    DOREPLIFETIME(AGoffEvents,CountStart);
 }
 
 namespace
@@ -109,6 +111,24 @@ FString AGoffEvents::StartPaintball(APlayerController* Host)
         ReturnToBase(Players[I],Spots[I]);
     }
     ForceNetUpdate();
+    return {};
+}
+
+FString AGoffEvents::Countdown(APlayerController* Host,const FString& Title,FString (AGoffEvents::*Start)(APlayerController*))
+{
+    if (!HasAuthority() || !Host || !Host->IsLocalController() || Active() || !CountTitle.IsEmpty()) return TEXT("Unavailable");
+    CountTitle = Title;
+    CountStart = GetServerWorldTimeSeconds();
+    ForceNetUpdate();
+    GetWorldTimerManager().SetTimer(CountTimer,FTimerDelegate::CreateWeakLambda(this,[this,Host=TWeakObjectPtr<APlayerController>(Host),Start]
+    {
+        CountTitle.Reset();
+        ForceNetUpdate();
+        const FString Error = Host.IsValid() ? (this->*Start)(Host.Get()) : FString(TEXT("Host left"));
+        if (!Error.IsEmpty())
+            for (auto It=GetWorld()->GetPlayerControllerIterator(); It; ++It)
+                if (auto* Target=Cast<AGoffController>(It->Get())) Target->Say(TEXT("Event not started: ") + Error);
+    }),CountSeconds,false);
     return {};
 }
 

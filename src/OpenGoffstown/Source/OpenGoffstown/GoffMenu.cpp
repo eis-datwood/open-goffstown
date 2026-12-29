@@ -469,10 +469,10 @@ void UGoffGameInstance::Rebuild(bool bPause)
                     Play();
                 })];
             else if (State && !State->Active())
-                List->AddSlot()[Button(*(FString(TEXT("Start ")) + Choice.Title),[this,Start=Choice.Start]{
+                List->AddSlot()[Button(*(FString(TEXT("Start ")) + Choice.Title),[this,Start=Choice.Start,Title=FString(Choice.Title)]{
                     if (auto* Current = GetWorld()->GetGameState<AGoffEvents>())
                     {
-                        EventNotice = (Current->*Start)(LocalPC());
+                        EventNotice = Current->Countdown(LocalPC(),Title,Start);
                         if (EventNotice.IsEmpty()) Play(); else Rebuild(true);
                     }
                 })];

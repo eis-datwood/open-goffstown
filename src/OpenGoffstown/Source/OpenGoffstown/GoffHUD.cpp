@@ -64,6 +64,22 @@ void AGoffHUD::DrawEventScoreboard()
         DrawText(Text,FLinearColor::White,X-Width*.5f,Y-Height*.5f,Font,Scale);
     };
     const FLinearColor Panel(.012f,.018f,.032f,.94f);
+    if (!State->CountTitle.IsEmpty())
+    {
+        // 3, 2, 1: each number fades in and back out over its second, under the name of the event.
+        const double Elapsed = State->GetServerWorldTimeSeconds() - State->CountStart;
+        const int32 Number = FMath::Clamp(FMath::CeilToInt(AGoffEvents::CountSeconds - Elapsed),1,3);
+        const float Beat = FMath::Frac(AGoffEvents::CountSeconds - Elapsed);
+        const float Fade = FMath::Sin(PI*(1.f - (Beat == 0.f ? 1.f : Beat)));
+        const FString Name = State->CountTitle.ToUpper() + TEXT(" IS STARTING");
+        float W,H;
+        GetTextSize(Name,W,H,Font,1.6f);
+        DrawText(Name,FLinearColor(1,1,1,.9f),Mid-W*.5f,Canvas->SizeY*.28f,Font,1.6f);
+        const FString Digit = FString::FromInt(Number);
+        GetTextSize(Digit,W,H,Font,9.f);
+        DrawText(Digit,FLinearColor(1,.85f,.5f,FMath::Clamp(Fade,0.f,1.f)),Mid-W*.5f,Canvas->SizeY*.5f-H*.5f,Font,9.f);
+        return;
+    }
     if (!State->Active())
     {
         if (!State->Result.IsEmpty() && State->GetServerWorldTimeSeconds()<State->ResultUntil)
