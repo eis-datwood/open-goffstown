@@ -1,6 +1,8 @@
 #include "GoffEvents.h"
 #include "Exploration.h"
 #include "Inventory.h"
+#include "Bear.h"
+#include "GoffHUD.h"
 #include "LandscapeProxy.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Components/CapsuleComponent.h"
@@ -28,6 +30,8 @@ void AGoffEvents::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifet
     DOREPLIFETIME(AGoffEvents,Result);
     DOREPLIFETIME(AGoffEvents,ResultUntil);
     DOREPLIFETIME(AGoffEvents,ClockHours);
+    DOREPLIFETIME(AGoffEvents,Destination);
+    DOREPLIFETIME(AGoffEvents,Catches);
 }
 
 namespace
@@ -130,15 +134,70 @@ FString AGoffEvents::StartMidnight(APlayerController* Host)
     }
     EventId = TEXT("Midnight");
     Result.Reset();
+    Catches = 0;
+    Origins.Reset(); GaveTorch.Reset();
     ClockBefore = ClockHours;
     SetClock(0.f);
+    StartAt = Spots[0];
+    // The destination sits on the ground at the configured spot.
+    {
+        FHitResult Ground;
+        const FVector Top(MountainviewSpot.X,MountainviewSpot.Y,6000);
+        Destination = GetWorld()->LineTraceSingleByChannel(Ground,Top,Top-FVector(0,0,6000),ECC_Visibility) ? Ground.ImpactPoint : MountainviewSpot;
+    }
     for (int32 I=0; I<Players.Num(); ++I)
     {
-        if (auto* Bag = Players[I]->GetInventory()) Bag->Add(TEXT("flashlight"));
+        Origins.Add(Players[I],Players[I]->GetActorTransform());
+        if (auto* Bag = Players[I]->GetInventory())
+            if (!Bag->GetItems().ContainsByPredicate([](const FItemStack& S){return S.Id==TEXT("flashlight");})) { Bag->Add(TEXT("flashlight")); GaveTorch.Add(Players[I]); }
         ReturnToBase(Players[I],Spots[I]);
     }
+    SpawnBears();
+    SetActorTickEnabled(true);
     ForceNetUpdate();
     return {};
+}
+
+void AGoffEvents::SpawnBears()
+{
+    // Scatter the bears between the driveway and the destination, away from every player.
+    const FVector Mid = (StartAt + Destination)*.5f;
+    const double Span = FMath::Max(3000.0,FVector::Dist2D(StartAt,Destination)*.5);
+    int32 Made = 0;
+    for (int32 Try=0; Try<400 && Made<BearCount; ++Try)
+    {
+        const double Angle = FMath::FRandRange(0,2*PI), Dist = FMath::Sqrt(FMath::FRand())*Span;
+        const FVector At = Mid + FVector(FMath::Cos(Angle),FMath::Sin(Angle),0)*Dist;
+        FHitResult Ground;
+        if (!GetWorld()->LineTraceSingleByChannel(Ground,FVector(At.X,At.Y,6000),FVector(At.X,At.Y,0),ECC_Visibility)) continue;
+        if (Ground.ImpactNormal.Z < .9) continue;
+        const FVector Spot = Ground.ImpactPoint + FVector(0,0,140);
+        bool Near = FVector::Dist2D(Spot,Destination) < 1500;
+        for (auto It=GetWorld()->GetPlayerControllerIterator(); It && !Near; ++It)
+            if (APawn* Pawn = It->Get()->GetPawn()) Near = FVector::Dist2D(Pawn->GetActorLocation(),Spot) < 3500;
+        for (auto& Other : Bears) if (Other.IsValid() && FVector::Dist2D(Other->GetActorLocation(),Spot) < 1200) Near = true;
+        if (Near) continue;
+        FActorSpawnParameters Params;
+        Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::DontSpawnIfColliding;
+        if (auto* Bear = GetWorld()->SpawnActor<AGoffBear>(Spot,FRotator(0,FMath::FRandRange(0.f,360.f),0),Params))
+        {
+            Bears.Add(Bear); ++Made;
+        }
+    }
+    UE_LOG(LogTemp,Display,TEXT("Midnight Mission: %d bears, destination %s"),Made,*Destination.ToString());
+}
+
+void AGoffEvents::Caught(AWalker* Walker,AGoffBear* Bear)
+{
+    if (!HasAuthority() || EventId != TEXT("Midnight") || !Walker) return;
+    // Back to the driveway, and the bear loses interest for a while.
+    ++Catches;
+    if (Bear) Bear->CatchCooldownUntil = GetWorld()->GetTimeSeconds() + 6;
+    FVector Spot;
+    if (BaseSpot(Walker,1,TArray<FVector>(),Spot)) ReturnToBase(Walker,Spot);
+    for (auto It=GetWorld()->GetPlayerControllerIterator(); It; ++It)
+        if (auto* Target=Cast<AGoffController>(It->Get()))
+            Target->Say(TEXT("A bear caught a player. Back to the driveway."));
 }
 
 void AGoffEvents::Cancel(APlayerController* Host)
@@ -148,6 +207,14 @@ void AGoffEvents::Cancel(APlayerController* Host)
 
 void AGoffEvents::Leaving(AWalker* Walker)
 {
+    if (HasAuthority() && EventId == TEXT("Midnight") && Walker)
+    {
+        Origins.Remove(Walker);
+        for (TActorIterator<AWalker> It(GetWorld()); It; ++It)
+            if (*It != Walker && It->GetController()) return;
+        Finish(TEXT("Everyone left"));
+        return;
+    }
     if (!HasAuthority() || !Active() || !Walker || !Walker->EventTeam) return;
     for (TActorIterator<AWalker> It(GetWorld()); It; ++It)
         if (*It != Walker && It->EventTeam == Walker->EventTeam && It->GetController()) return;
@@ -213,6 +280,16 @@ void AGoffEvents::Launch_Implementation(AWalker* Shooter,FVector_NetQuantize Sta
 void AGoffEvents::Tick(float Delta)
 {
     Super::Tick(Delta);
+    if (HasAuthority() && EventId == TEXT("Midnight"))
+    {
+        for (TActorIterator<AWalker> It(GetWorld()); It; ++It)
+            if (It->GetController() && !It->Ride.IsValid() && FVector::Dist2D(It->GetActorLocation(),Destination) < 450 &&
+                FMath::Abs(It->GetActorLocation().Z - Destination.Z) < 400)
+            {
+                Finish(TEXT("Made it to Mountainview!"));
+                break;
+            }
+    }
     for (int32 I=Balls.Num()-1; I>=0; --I)
     {
         FBall& Ball=Balls[I];

@@ -59,6 +59,7 @@ public:
     virtual void PawnClientRestart() override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     UInventoryComponent* GetInventory() const { return Inventory; }
+    bool IsDowned() const { return bDowned; }
     // Set by the server while this walker rides in a car.
     TWeakObjectPtr<AGoffCar> Ride;
     // The loose item under the crosshair, if one is within reach.

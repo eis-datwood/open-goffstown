@@ -125,4 +125,5 @@ DerivedDataCache/*
 # Classic M4 private Fab import
 /src/OpenGoffstown/Content/OpenGoffstown/PrivateM4/
 /src/OpenGoffstown/Content/OpenGoffstown/PrivateSplitBike/
+/src/OpenGoffstown/Content/OpenGoffstown/PrivateFalseBear/
 /src/OpenGoffstown/Content/OpenGoffstown/PrivateLadder/

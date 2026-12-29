@@ -17,6 +17,10 @@ public:
     bool Active() const { return !EventId.IsNone(); }
     FString StartPaintball(APlayerController* Host);
     FString StartMidnight(APlayerController* Host);
+    void Caught(AWalker* Walker,class AGoffBear* Bear);
+    // Midnight Mission: where the players are headed and how many times they were caught.
+    UPROPERTY(Replicated) FVector_NetQuantize Destination = FVector::ZeroVector;
+    UPROPERTY(Replicated) int32 Catches = 0;
     void Cancel(APlayerController* Host);
     void Fire(AWalker* Shooter);
     void Leaving(AWalker* Walker);
@@ -59,5 +63,13 @@ private:
     TArray<TWeakObjectPtr<class UDecalComponent>> Marks;
     UPROPERTY(Transient) TObjectPtr<class UMaterialInterface> PaintMaterial;
     float ClockBefore = -1.f;
+    TMap<TWeakObjectPtr<AWalker>,FTransform> Origins;
+    TSet<TWeakObjectPtr<AWalker>> GaveTorch;
+    TArray<TWeakObjectPtr<class AGoffBear>> Bears;
+    UPROPERTY(Config) int32 BearCount = 6;
+    // Town-local centimeters, the driveway at 54 Alene Lane until the real Mountainview spot is mapped.
+    UPROPERTY(Config) FVector MountainviewSpot = FVector(5900,16470,0);
+    FVector StartAt = FVector::ZeroVector;
+    void SpawnBears();
     void Finish(const FString& Message);
 };

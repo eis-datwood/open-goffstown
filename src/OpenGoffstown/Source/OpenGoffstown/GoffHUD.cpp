@@ -73,6 +73,21 @@ void AGoffHUD::DrawEventScoreboard()
         }
         return;
     }
+    if (State->EventId==TEXT("Midnight"))
+    {
+        const APawn* Me = GetOwningPawn();
+        DrawRect(Panel,Mid-210,14,420,58);
+        Center(TEXT("MIDNIGHT MISSION TO MOUNTAINVIEW"),Mid,31,1.f);
+        if (Me)
+        {
+            const FVector To = State->Destination - Me->GetActorLocation();
+            // Bearing in the map's frame: +X is east, -Y is north.
+            const float Bearing = FMath::Fmod(FMath::RadiansToDegrees(FMath::Atan2(To.X,-To.Y)) + 360.f,360.f);
+            static const TCHAR* Points[] = {TEXT("N"),TEXT("NE"),TEXT("E"),TEXT("SE"),TEXT("S"),TEXT("SW"),TEXT("W"),TEXT("NW")};
+            Center(FString::Printf(TEXT("Mountainview %d m %s     Caught %d"),FMath::RoundToInt(To.Size2D()/100.f),Points[FMath::RoundToInt(Bearing/45.f)%8],State->Catches),Mid,56,1.f);
+        }
+        return;
+    }
     if (State->EventId!=TEXT("Paintball")) return;
 
     const auto* Walker = Cast<AWalker>(GetOwningPawn());

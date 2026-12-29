@@ -106,6 +106,7 @@ static const TCHAR* CreditsText = TEXT(
     "Open Goffstown\n\n"
     "Map data: Town of Goffstown GIS and NH GIS.\n\n"
     "Motorcycle (Face Layers Blender Add-on 3d Model) by Split Studios (Fab, CC BY). Split into body and wheels. creativecommons.org/licenses/by/4.0/\n"
+    "False Bear by Cherryvania (Fab, CC BY). Walk animation added. creativecommons.org/licenses/by/4.0/\n"
     "Metal Ladder by Quixel Megascans (Fab).\n"
     "Classic M4 by SpatialNeglect (Fab, CC BY). Combined mesh and adapted materials. creativecommons.org/licenses/by/4.0/\n"
     "Wood Utility Poles by Eleanie (CC-BY 4.0).\n"
