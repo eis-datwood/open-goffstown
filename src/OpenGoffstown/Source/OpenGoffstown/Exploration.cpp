@@ -936,7 +936,7 @@ void AWalker::ServerUse_Implementation()
     {
         const FVector Offset = Car->GetActorLocation() - GetActorLocation();
         const double Distance = Offset.Size2D();
-        if (Car->HasFreeSeat() && FMath::Abs(Offset.Z) < 200 && Distance < BestDistance)
+        if (Car->HasFreeSeat() && FMath::Abs(Offset.Z) < 200 && Distance < Car->BoardingReach() && Distance < BestDistance)
         {
             Nearest = *Car;
             BestDistance = Distance;

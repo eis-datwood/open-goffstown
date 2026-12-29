@@ -25,7 +25,7 @@ Run tools/test-paintball.ps1 with the default rules and a built editor. Also tes
 
 ## Sport bike prototype
 
-Two single-seat bikes park beside the Q5 in the driveway at 62 Alene. Mount from either side. The bike uses a scaled Chaos buggy rig with four hidden suspension contacts for arcade stability and two visible wheels. The target is 2.5 times the buggy's flat-road maximum. Rollover below an up-vector Z of 0.3 ejects the rider with capped momentum, a capsule launch and a timed mesh tumble. The bike and rider recover independently. Test each outfit and check remote riders before release.
+The bike art is the Split Studios motorcycle from Fab (CC BY, private import in `PrivateSplitBike`, made with `blender/scripts/split_bike.py` and `tools/import_split_bike.py`); the body and two wheels are separate meshes and the wheels spin. Boarding reach is 190 cm for the bike and 440 cm for cars. Two single-seat bikes park beside the Q5 in the driveway at 62 Alene. Mount from either side. The bike uses a scaled Chaos buggy rig with four hidden suspension contacts for arcade stability and two visible wheels. The target is 2.5 times the buggy's flat-road maximum. Rollover below an up-vector Z of 0.3 ejects the rider with capped momentum, a capsule launch and a timed mesh tumble. The bike and rider recover independently. Test each outfit and check remote riders before release.
 
 In a fresh AleneTown editor game run `-benchmark -fps=60 -seconds=44 -ExecCmds=GoffTestBike` and repeat with `-BuggyBaseline`. Compare BikeRun speeds before the forced roll at second 38 and check BikeRider visibility, height and dismount. Add `-BikePhoto` for a parked pose capture.
 

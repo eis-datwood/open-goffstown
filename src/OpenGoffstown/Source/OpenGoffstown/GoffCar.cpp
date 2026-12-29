@@ -68,12 +68,12 @@ namespace
         FCarSpec Bike=Buggy();
         Bike.Scale=.38;
         Bike.Mass=1400;
-        // Mesh units (scale .38): the rider's eye, about 14 cm ahead of the hips and 138 cm
-        // above the road, clear of the tank and fairing parts that top out near 100 cm.
-        Bike.Seat=FVector(37,0,363);
+        // Mesh units (scale .38): the rider's eye, 20 cm ahead of the chassis origin and 122 cm up,
+        // above the windscreen of the Split Studios bike.
+        Bike.Seat=FVector(53,0,321);
         Bike.BoomHeight=124;
-        Bike.HeadX=92;
-        Bike.HeadZ=86;
+        Bike.HeadX=218;   // headlight, in mesh units (scale .38): near the nose of the bike
+        Bike.HeadZ=166;
         Bike.bBike=true;
         return Bike;
     }

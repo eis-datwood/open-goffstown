@@ -91,6 +91,8 @@ public:
     FVector ChasePivot() const { return ChaseCenter + FVector(0,0,BoomRest); }
     double ChaseYaw() const { return FollowYaw; }
     FVector SeatEye(const AWalker* Rider) const;
+    // How far from the vehicle's origin a right click can board it, in cm.
+    virtual double BoardingReach() const { return 440; }
     bool NeedsOutsideView(bool AlreadyOutside) const
     {
         return GetActorUpVector().Z < (AlreadyOutside ? .5 : .25);
@@ -159,8 +161,8 @@ class AGoffSportBike : public AGoffCar
     GENERATED_BODY()
 public:
     AGoffSportBike(const FObjectInitializer& Init);
-    virtual void BeginPlay() override;
     virtual void Tick(float Delta) override;
+    virtual double BoardingReach() const override { return 190; }   // a bike is short: stand next to it
 private:
     UPROPERTY() TObjectPtr<class UPoseableMeshComponent> Pilot;
     UPROPERTY() TArray<TObjectPtr<USceneComponent>> Wheels;

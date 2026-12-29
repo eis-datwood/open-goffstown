@@ -5,6 +5,7 @@ repository (it is git-ignored). It is included in packaged game builds under eac
 
 | Asset | Source | License | Obligation |
 |---|---|---|---|
+| Face Layers Blender Add-on 3d Model motorcycle by Split Studios | Fab | [CC BY](https://creativecommons.org/licenses/by/4.0/) | Split into a body and two wheels, rescaled to real size, and built an Unreal material from its textures. |
 | Classic M4 by SpatialNeglect | Fab, Classic M4 | [CC BY](https://creativecommons.org/licenses/by/4.0/) | Combined the mesh parts and adapted materials and normal maps for Unreal. |
 | Wood Utility Poles | Fab | CC-BY 4.0 | Credit the author in-game and here (author: Eleanie) |
 | 025_Grass (turf texture) | Fab, by NoblesseOblige-No.1 | CC-BY 4.0 | Credit the author in-game and here |
