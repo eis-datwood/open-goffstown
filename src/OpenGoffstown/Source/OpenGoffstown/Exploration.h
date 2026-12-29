@@ -63,6 +63,9 @@ public:
     TWeakObjectPtr<AGoffCar> Ride;
     // The loose item under the crosshair, if one is within reach.
     class APickup* FocusedPickup() const;
+    // The placed ladder under the crosshair, if one is within reach.
+    class AGoffLadder* FocusedLadder() const;
+    bool IsClimbing() const { return Climbing != nullptr; }
     // Server: a punch or swing from another player. Throws this player back and down for a moment.
     void Knock(const FVector& Direction,float Damage);
     // Re-applies the run/walk preference (after it is changed in Settings).
@@ -94,6 +97,12 @@ public:
     UFUNCTION(Client,Reliable) void ClientBikeLaunch(FVector Velocity);
     void HoldUse(float Seconds) { NextUse = GetWorld()->GetTimeSeconds() + Seconds; }
 private:
+    UPROPERTY(ReplicatedUsing=ApplyClimb) TObjectPtr<class AGoffLadder> Climbing;
+    UFUNCTION() void ApplyClimb();
+    bool bWasClimbing = false;
+    void PlaceLadder();
+    void StartClimb(AGoffLadder* Ladder);
+    void StopClimb(FVector Where);
     UPROPERTY(ReplicatedUsing=ApplyDowned) bool bDowned = false;
     UPROPERTY(ReplicatedUsing=ApplySeated) bool bSeated = false;
     UFUNCTION() void ApplySeated();

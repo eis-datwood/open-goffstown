@@ -9,6 +9,7 @@
 #include "ColonialHouse.h"
 #include "Landscaping.h"
 #include "Inventory.h"
+#include "Ladder.h"
 #include "GoffHUD.h"
 #include "GoffCar.h"
 #include "Animation/AnimInstance.h"
@@ -146,6 +147,16 @@ void AExplorationMode::StartPlay()
                 Place = Floor.ImpactPoint;
             if (auto* Item = GetWorld()->SpawnActor<APickup>(Place,FRotator(0,FMath::FRand()*360,0)))
                 Item->Init(Spot.Item);
+        }
+        // A ladder stands against the garage's back wall (frame Y 711 is the wall's inner face, the slab is at -232).
+        {
+            const FVector Above = HomeFrame.TransformPosition(FVector(700,690,-100));
+            FHitResult Floor;
+            FVector Place = HomeFrame.TransformPosition(FVector(700,705,-232));
+            if (GetWorld()->LineTraceSingleByChannel(Floor,Above,Above-FVector(0,0,300),ECC_Visibility)) Place = FVector(Place.X,Place.Y,Floor.ImpactPoint.Z);
+            UE_LOG(LogTemp,Log,TEXT("Garage ladder at %s (floor hit %d)"),*Place.ToString(),(int32)Floor.bBlockingHit);
+            if (auto* Item = GetWorld()->SpawnActor<APickup>(Place,FRotator(0,HomeFrame.Rotator().Yaw - 90,0)))
+                Item->Init(TEXT("ladder"));
         }
         // House number, roadside position in town-local centimeters and yaw
         // toward the pavement. Generated from the town parcel layer by gis/mailboxes.py.
@@ -417,6 +428,7 @@ void AWalker::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeP
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(AWalker,Skin);
+    DOREPLIFETIME(AWalker,Climbing);
     DOREPLIFETIME(AWalker,bTorch);
     DOREPLIFETIME(AWalker,bDowned);
     DOREPLIFETIME(AWalker,bBikeCrash);
@@ -754,8 +766,11 @@ void AWalker::Axis(const FInputActionValue& Value,int32 Direction)
     if (bDowned && Direction < 4) return;
     switch (Direction)
     {
-        case 0: case 1: AddMovementInput(GetActorForwardVector(),Direction==0 ? Amount : -Amount); break;
-        case 2: case 3: AddMovementInput(GetActorRightVector(),Direction==2 ? -Amount : Amount); break;
+        case 0: case 1:
+            // On a ladder forward and back run along it.
+            AddMovementInput(Climbing ? Climbing->Up() : GetActorForwardVector(),Direction==0 ? Amount : -Amount);
+            break;
+        case 2: case 3: if (!Climbing) AddMovementInput(GetActorRightVector(),Direction==2 ? -Amount : Amount); break;
         case 4: AddControllerYawInput(Amount); break;
         // Mouse away from you looks up (verified in PIE). The upcoming "Invert mouse Y"
         // setting should flip this sign.
@@ -921,6 +936,8 @@ void AWalker::ServerUse_Implementation()
     NextUse = Now + .5;
     // A passenger's right click gets them out.
     if (Ride.IsValid()) { Ride->Exit(this); return; }
+    // Right click lets go of a ladder.
+    if (Climbing) { StopClimb(GetActorLocation() + Climbing->Out()*30); return; }
     // Items on the ground take priority.
     APickup* Best = FocusedPickup();
     if (Best)
@@ -929,6 +946,7 @@ void AWalker::ServerUse_Implementation()
         Best->Destroy();
         return;
     }
+    if (AGoffLadder* Ladder = FocusedLadder()) { StartClimb(Ladder); return; }
     // The farthest safe exit is 420 cm horizontally, plus a height difference.
     AGoffCar* Nearest = nullptr;
     double BestDistance = 440;
@@ -970,8 +988,20 @@ void AWalker::ServerPrimary_Implementation()
     }
     const FItemDef* Item = Inventory->Held();
     const double Now = GetWorld()->GetTimeSeconds();
-    if (!Item || Now < NextSwing) return;
+    if (!Item || Now < NextSwing || Climbing || bSeated || bDowned) return;
     NextSwing = Now + Item->Cooldown;
+    if (Inventory->GetHeldId() == TEXT("ladder"))
+    {
+        // Left click on a placed ladder takes it back. Anywhere else it leans the ladder where you aim.
+        if (AGoffLadder* Placed = FocusedLadder())
+        {
+            for (TActorIterator<AWalker> Other(GetWorld());Other;++Other) if (Other->Climbing == Placed) return;
+            Inventory->Add(TEXT("ladder"));
+            Placed->Destroy();
+        }
+        else PlaceLadder();
+        return;
+    }
     if (Item->bLight)
     {
         bTorch = !bTorch;
@@ -1092,6 +1122,28 @@ void AWalker::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 void AWalker::Tick(float Delta)
 {
     Super::Tick(Delta);
+    if (bWasClimbing && !Climbing) { if (HasAuthority() && !bSeated) StopClimb(GetActorLocation()); else ApplyClimb(); }   // the ladder was taken away
+    if (Climbing && (HasAuthority() || IsLocallyControlled()))
+    {
+        // Stay on the rails: slide along the ladder and nothing else.
+        const double Reach = Climbing->Length();
+        const double S = FVector::DotProduct(GetActorLocation() - Climbing->Foot(),Climbing->Up());
+        if (HasAuthority() && S <= 8) { StopClimb(Climbing->Foot() + Climbing->Out()*70); return; }
+        if (HasAuthority() && S >= Reach - 12)
+        {
+            // Over the top: step onto whatever lies just past the ladder end (a roof or a ledge), if anything does.
+            const FVector Beyond = Climbing->Top() - Climbing->Out()*90 + FVector(0,0,150);
+            FHitResult Landing;
+            FCollisionQueryParams Query(TEXT("LadderTop"),false,this);
+            if (GetWorld()->LineTraceSingleByChannel(Landing,Beyond,Beyond - FVector(0,0,400),ECC_Visibility,Query)
+                && Landing.ImpactPoint.Z > Climbing->Top().Z - 130)
+            {
+                StopClimb(Landing.ImpactPoint + FVector(0,0,GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 4));
+                return;
+            }
+        }
+        SetActorLocation(Climbing->ClimbPoint(FMath::Clamp(S,0.,Reach - 12)),false,nullptr,ETeleportType::TeleportPhysics);
+    }
     const auto* State=EventTeam && ProtectedUntil>0 ? GetWorld()->GetGameState<AGoffEvents>() : nullptr;
     const double Remaining=State ? ProtectedUntil-State->GetServerWorldTimeSeconds() : 0.;
     if (Remaining>0 && GetNetMode()!=NM_DedicatedServer)
@@ -1265,11 +1317,102 @@ APickup* AWalker::FocusedPickup() const
     double Closest = 280;
     for (TActorIterator<APickup> It(GetWorld());It;++It)
     {
-        const FVector To = It->GetActorLocation() + FVector(0,0,6) - Eye;
+        const FVector To = It->GetActorLocation() + FVector(0,0,It->FocusHeight()) - Eye;
         if (To.Size() < Closest && FVector::DotProduct(To.GetSafeNormal(),Aim) > .93)
         { Closest = To.Size(); Best = *It; }
     }
     return Best;
+}
+
+// ------------------------------------------------------------------ ladders
+
+AGoffLadder* AWalker::FocusedLadder() const
+{
+    const FVector Eye = GetPawnViewLocation();
+    const FVector End = Eye + GetBaseAimRotation().Vector()*320;
+    AGoffLadder* Best = nullptr;
+    double Closest = 40;
+    for (TActorIterator<AGoffLadder> It(GetWorld());It;++It)
+    {
+        FVector OnAim, OnLadder;
+        FMath::SegmentDistToSegment(Eye,End,It->Foot(),It->Top(),OnAim,OnLadder);
+        const double Gap = (OnAim-OnLadder).Size();
+        if (Gap < Closest) { Closest = Gap; Best = *It; }
+    }
+    return Best;
+}
+
+// Leans the held ladder against the surface under the crosshair. The ladder stretches (in whole segments)
+// so its top clears the aimed point by about 60 cm, up to eight metres.
+void AWalker::PlaceLadder()
+{
+    const FVector Eye = GetPawnViewLocation();
+    FCollisionQueryParams Query(TEXT("PlaceLadder"),false,this);
+    FHitResult Wall;
+    if (!GetWorld()->LineTraceSingleByChannel(Wall,Eye,Eye + GetBaseAimRotation().Vector()*600,ECC_Visibility,Query)) return;
+    const FVector Out = FVector(Wall.ImpactNormal.X,Wall.ImpactNormal.Y,0).GetSafeNormal();
+    if (Out.IsNearlyZero() || FMath::Abs(Wall.ImpactNormal.Z) > .75) return;
+    const double Sin = FMath::Sin(FMath::DegreesToRadians(AGoffLadder::Lean)), Cos = FMath::Cos(FMath::DegreesToRadians(AGoffLadder::Lean));
+    const double FeetZ = GetActorLocation().Z - GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+    double Length = AGoffLadder::SegmentLength, GroundZ = FeetZ;
+    FVector Foot = Wall.ImpactPoint;
+    for (int32 Pass=0;Pass<3;++Pass)
+    {
+        Foot = Wall.ImpactPoint + Out*Length*Cos;
+        FHitResult Ground;
+        const FVector Start(Foot.X,Foot.Y,FeetZ + 150);
+        if (!GetWorld()->LineTraceSingleByChannel(Ground,Start,Start - FVector(0,0,500),ECC_Visibility,Query)) return;
+        GroundZ = Ground.ImpactPoint.Z;
+        Length = FMath::Clamp((Wall.ImpactPoint.Z + 60 - GroundZ)/Sin,AGoffLadder::SegmentLength,800.);
+    }
+    Foot = FVector(Wall.ImpactPoint.X,Wall.ImpactPoint.Y,0) + Out*Length*Cos;
+    Foot.Z = GroundZ;
+    const FVector Top = Foot + (-Out*Cos + FVector::UpVector*Sin)*Length;
+    if (auto* Ladder = GetWorld()->SpawnActor<AGoffLadder>(Foot,FRotator::ZeroRotator))
+    {
+        Ladder->Init(Foot,Top,Out);
+        Inventory->Remove(TEXT("ladder"));
+    }
+}
+
+void AWalker::StartClimb(AGoffLadder* Ladder)
+{
+    const FVector Here = GetActorLocation();
+    if (FVector::DistSquared(Here,FMath::ClosestPointOnSegment(Here,Ladder->Foot(),Ladder->Top())) > FMath::Square(260.)) return;
+    for (TActorIterator<AWalker> Other(GetWorld());Other;++Other) if (*Other != this && Other->Climbing == Ladder) return;
+    const double S = FMath::Clamp(FVector::DotProduct(Here - Ladder->Foot(),Ladder->Up()),30.,Ladder->Length() - 40);
+    Climbing = Ladder;
+    SetActorLocation(Ladder->ClimbPoint(S),false,nullptr,ETeleportType::TeleportPhysics);
+    ApplyClimb();
+}
+
+void AWalker::StopClimb(FVector Where)
+{
+    Climbing = nullptr;
+    ApplyClimb();
+    SetActorLocation(Where,false,nullptr,ETeleportType::TeleportPhysics);
+    ClientResumeWalking(Where,FRotator(0,GetControlRotation().Yaw,0));
+}
+
+void AWalker::ApplyClimb()
+{
+    auto* Move = GetCharacterMovement();
+    if (Climbing)
+    {
+        bWasClimbing = true;
+        Move->MaxFlySpeed = 170;
+        Move->BrakingDecelerationFlying = 3000;
+        Move->StopMovementImmediately();
+        Move->SetMovementMode(MOVE_Flying);
+        if (IsLocallyControlled() && Controller) Controller->SetControlRotation(FRotator(-8,(-Climbing->Out()).Rotation().Yaw,0));
+    }
+    else if (bWasClimbing)
+    {
+        bWasClimbing = false;
+        Move->MaxFlySpeed = 600;
+        Move->BrakingDecelerationFlying = 0;
+        if (Move->MovementMode == MOVE_Flying) Move->SetMovementMode(MOVE_Falling);
+    }
 }
 
 // -------------------------------------------------------------- destruction

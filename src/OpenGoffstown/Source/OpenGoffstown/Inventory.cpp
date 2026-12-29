@@ -12,6 +12,7 @@ namespace
         {TEXT("hammer"),    TEXT("Hammer"),       50, 190, .85f, false},
         {TEXT("bat"),       TEXT("Baseball bat"), 35, 240, .70f, false},
         {TEXT("flashlight"),TEXT("Flashlight"),    0,   0, .30f, true},
+        {TEXT("ladder"),    TEXT("Ladder"),        8, 150, .60f, false},
         {TEXT("fists"),     TEXT("Fists"),         8, 150, .50f, false},
     };
 }
@@ -44,6 +45,18 @@ void UInventoryComponent::Add(FName Id,int32 Count)
         Stack->Count += Count;
     else
         Items.Add({Id,Count});
+    Changed.Broadcast();
+}
+
+void UInventoryComponent::Remove(FName Id)
+{
+    if (!GetOwner() || !GetOwner()->HasAuthority()) return;
+    const int32 Index = Items.IndexOfByPredicate([&](const FItemStack& S) { return S.Id == Id; });
+    if (Index == INDEX_NONE) return;
+    if (--Items[Index].Count > 0) { Changed.Broadcast(); return; }
+    Items.RemoveAt(Index);
+    Selected = INDEX_NONE;
+    HeldId = NAME_None;
     Changed.Broadcast();
 }
 
@@ -123,6 +136,11 @@ void ItemParts(FName Id,TArray<FItemPart>& Out)
         Out = {{true,{0,0,19},{3.2,3.2,38},TEXT("A57955")},
                {false,{0,0,41},{16,5,6.5},TEXT("8A8F96")},
                {false,{-9.5,0,40},{4,2.5,6},TEXT("8A8F96")}};
+    else if (Id == TEXT("ladder")) // A short stand-in for the hotbar icon and the carried item.
+    {
+        Out = {{true,{-9,0,40},{3,3,120},TEXT("8A8F96")},{true,{9,0,40},{3,3,120},TEXT("8A8F96")}};
+        for (int32 I=0;I<6;++I) Out.Add({false,{0,0,-10.f+I*22.f},{18,2,2},TEXT("B8BCC2")});
+    }
     else if (Id == TEXT("flashlight"))
         Out = {{true,{0,0,9},{4,4,18},TEXT("2B2F36")},
                {true,{0,0,21},{6.4,6.4,8},TEXT("6B7078")},
@@ -165,6 +183,19 @@ void APickup::Build()
 {
     for (auto& Part : Parts) if (Part) Part->DestroyComponent();
     Parts.Reset();
+    if (ItemId == TEXT("ladder"))
+    {
+        // The real ladder hangs upright with its flat face toward +X, so the back rests against the wall behind.
+        auto* C = NewObject<UStaticMeshComponent>(this);
+        C->SetStaticMesh(LoadObject<UStaticMesh>(nullptr,TEXT("/Game/OpenGoffstown/PrivateLadder/SM_Ladder.SM_Ladder")));
+        C->SetupAttachment(RootComponent);
+        C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        C->SetRelativeRotation(FRotator(90,0,0));
+        C->SetRelativeLocation(FVector(6,0,130));
+        C->RegisterComponent();
+        Parts.Add(C);
+        return;
+    }
     TArray<FItemPart> Recipe;
     ItemParts(ItemId,Recipe);
     auto* Paint = LoadObject<UMaterialInterface>(nullptr,TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));

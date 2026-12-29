@@ -208,6 +208,21 @@ void AGoffHUD::DrawHUD()
         DrawText(Text,FLinearColor(1,.9,.55f),W/2-TW/2,H/2+26,Font);
     }
 
+    {
+        const bool bHoldingLadder = Walker->GetInventory()->GetHeldId() == TEXT("ladder");
+        FString Hint;
+        if (Walker->IsClimbing()) Hint = TEXT("W / S: climb   Right click: let go");
+        else if (Walker->FocusedLadder()) Hint = bHoldingLadder ? TEXT("Right click: climb   Left click: pick up ladder") : TEXT("Right click: climb ladder");
+        else if (bHoldingLadder) Hint = TEXT("Left click: lean the ladder where you aim");
+        if (!Hint.IsEmpty())
+        {
+            float TW, TH;
+            GetTextSize(Hint,TW,TH,Font);
+            DrawRect(FLinearColor(0,0,0,.55f),W/2-TW/2-8,H/2+54,TW+16,TH+8);
+            DrawText(Hint,FLinearColor(1,.9,.55f),W/2-TW/2,H/2+58,Font);
+        }
+    }
+
     // Hotbar.
     const UInventoryComponent* Bag = Walker->GetInventory();
     constexpr int32 Slots = 6;

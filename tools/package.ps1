@@ -20,7 +20,7 @@ if ($PoleErrors) { throw "Pole shader failed. Rebuild with -run=AuroraMaterial -
 # (an out-of-memory cook once quit early). Fail unless the key ones are in the container.
 $Utoc = Join-Path $Root 'dist\client\Windows\OpenGoffstown\Content\Paks\OpenGoffstown-Windows.utoc'
 $Listing = (& 'C:\UnrealEngine\UE_5.8\Engine\Binaries\Win64\UnrealPak.exe' $Utoc -List 2>&1 | ForEach-Object { "$_" }) -join "`n"
-$Missing = @('AleneTown.umap','M_PaintSplatter.uasset','M_PaintShield.uasset','SM_ClassicM4.uasset','M_m4.uasset','M_scope.uasset','M_sling.uasset','M_Aurora','SM_Pine_1','wood_pole_01','GV_Vol7_Shrub_B_full_type1','lowGrass_01_01_SM','T_Turf_basecolor','M_Mulch','OffroadCar','SKM_SportsCar','SM_Q5.uasset','SM_Q5Wheel.uasset','M_Q5_Silver','SM_SplitBike_Body.uasset','SM_SplitBike_WheelF.uasset','SM_SplitBike_WheelR.uasset','M_SplitBike.uasset') | Where-Object { $Listing -notmatch [regex]::Escape($_) }
+$Missing = @('AleneTown.umap','M_PaintSplatter.uasset','M_PaintShield.uasset','SM_ClassicM4.uasset','M_m4.uasset','M_scope.uasset','M_sling.uasset','M_Aurora','SM_Pine_1','wood_pole_01','GV_Vol7_Shrub_B_full_type1','lowGrass_01_01_SM','T_Turf_basecolor','M_Mulch','OffroadCar','SKM_SportsCar','SM_Q5.uasset','SM_Q5Wheel.uasset','M_Q5_Silver','SM_SplitBike_Body.uasset','SM_SplitBike_WheelF.uasset','SM_SplitBike_WheelR.uasset','M_SplitBike.uasset','SM_Ladder.uasset','M_Ladder.uasset') | Where-Object { $Listing -notmatch [regex]::Escape($_) }
 $PoleAssets = @('M_WoodPole.uasset')
 foreach ($Number in 1..5) {
     $PoleAssets += "wood_pole_$Number.uasset"

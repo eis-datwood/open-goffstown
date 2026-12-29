@@ -23,6 +23,10 @@ Inactive multiplayer windows request at most 60 percent screen resolution and 45
 
 Run tools/test-paintball.ps1 with the default rules and a built editor. Also test the window at 720p, blocked shots, friendly fire, rapid clicks, crouching, late join, disconnect, cancellation, repeat rounds and inventory restoration with a lit flashlight.
 
+## Ladder
+
+A Quixel Megascans ladder (private import in `PrivateLadder`, made by `tools/import_ladder.py`) hangs on the back wall of the 62 Alene garage as a pickup. The server places it (`AWalker::PlaceLadder`): it traces from the eye, leans the ladder at 75 degrees against the surface hit, finds the ground by tracing down, and stacks 258 cm mesh segments up to 8 m so the top reaches 60 cm above the aimed point. Climbing is flying movement along the foot to top line (`AWalker::Tick`), with the capsule held 46 cm off the ladder. At the top the server looks for a surface past the end (a roof or ledge) and steps the player onto it. Still to check in play: the garage position, net correction while climbing as a client, and roof-edge landings on each house.
+
 ## Sport bike prototype
 
 The bike art is the Split Studios motorcycle from Fab (CC BY, private import in `PrivateSplitBike`, made with `blender/scripts/split_bike.py` and `tools/import_split_bike.py`); the body and two wheels are separate meshes and the wheels spin. Boarding reach is 190 cm for the bike and 440 cm for cars. Two single-seat bikes park beside the Q5 in the driveway at 62 Alene. Mount from either side. The bike uses a scaled Chaos buggy rig with four hidden suspension contacts for arcade stability and two visible wheels. The target is 2.5 times the buggy's flat-road maximum. Rollover below an up-vector Z of 0.3 ejects the rider with capped momentum, a capsule launch and a timed mesh tumble. The bike and rider recover independently. Test each outfit and check remote riders before release.
