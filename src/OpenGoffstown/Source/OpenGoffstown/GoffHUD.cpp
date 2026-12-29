@@ -274,6 +274,7 @@ void AGoffController::SetupInputComponent()
 {
     Super::SetupInputComponent();
     InputComponent->BindKey(EKeys::Enter,IE_Pressed,this,&AGoffController::BeginChat);
+    InputComponent->BindKey(EKeys::Slash,IE_Pressed,this,&AGoffController::BeginSlash);
 }
 
 namespace
@@ -317,6 +318,23 @@ void AGoffController::UpdateHint(const FText& Text)
     ChatHint = FText::FromString(Hint);
 }
 
+void AGoffController::BeginSlash()
+{
+    if (IsTyping()) return;
+    BeginChat();
+    if (!IsTyping()) return;
+    // The key press may also arrive as a typed character: only add the slash if the box is still empty.
+    GetWorldTimerManager().SetTimerForNextTick([Weak=TWeakObjectPtr<AGoffController>(this)]
+    {
+        if (!Weak.IsValid()) return;
+        if (auto Input=Weak->ChatInput.Pin(); Input && Input->GetText().IsEmpty())
+        {
+            Input->SetText(FText::FromString(TEXT("/")));
+            Input->GoTo(ETextLocation::EndOfDocument);
+        }
+    });
+}
+
 void AGoffController::BeginChat()
 {
     auto* GI = Cast<UGoffGameInstance>(GetGameInstance());
@@ -324,6 +342,8 @@ void AGoffController::BeginChat()
     if (!View || !GI || GI->IsMenuOpen() || IsTyping() || !IsLocalController()) return;
     if (auto* Walker=Cast<AWalker>(GetPawn())) Walker->ReleaseScope();
     UpdateHint(FText::GetEmpty());
+    HistoryAt = ChatHistory.Num();
+    HistoryDraft.Reset();
     TSharedPtr<SEditableTextBox> Edit;
     ChatBox = SNew(SBox).HAlign(HAlign_Left).VAlign(VAlign_Bottom).Padding(24,96)
     [
@@ -354,6 +374,17 @@ void AGoffController::BeginChat()
                     }
                     return FReply::Handled();
                 }
+                if (Key.GetKey()==EKeys::Up || Key.GetKey()==EKeys::Down)
+                {
+                    // Up and down walk through what was sent before. Down past the newest returns the unsent text.
+                    auto Input=ChatInput.Pin();
+                    if (!Input || ChatHistory.IsEmpty()) return FReply::Handled();
+                    if (HistoryAt==ChatHistory.Num()) HistoryDraft=Input->GetText().ToString();
+                    HistoryAt=FMath::Clamp(HistoryAt+(Key.GetKey()==EKeys::Up ? -1 : 1),0,ChatHistory.Num());
+                    Input->SetText(FText::FromString(HistoryAt==ChatHistory.Num() ? HistoryDraft : ChatHistory[HistoryAt]));
+                    Input->GoTo(ETextLocation::EndOfDocument);
+                    return FReply::Handled();
+                }
                 if (Key.GetKey()!=EKeys::Escape) return FReply::Unhandled();
                 CloseChat();
                 return FReply::Handled();
@@ -361,7 +392,16 @@ void AGoffController::BeginChat()
             .OnTextCommitted_Lambda([Weak=TWeakObjectPtr<AGoffController>(this)](const FText& Text,ETextCommit::Type Reason)
             {
                 if (!Weak.IsValid() || !Weak->IsTyping()) return;
-                if (Reason==ETextCommit::OnEnter) Weak->ServerChat(Text.ToString().Left(160));
+                if (Reason==ETextCommit::OnEnter)
+                {
+                    const FString Sent=Text.ToString().Left(160);
+                    if (!Sent.TrimStartAndEnd().IsEmpty() && (Weak->ChatHistory.IsEmpty() || Weak->ChatHistory.Last()!=Sent))
+                    {
+                        Weak->ChatHistory.Add(Sent);
+                        if (Weak->ChatHistory.Num()>50) Weak->ChatHistory.RemoveAt(0);
+                    }
+                    Weak->ServerChat(Sent);
+                }
                 Weak->CloseChat();
             })
         ]

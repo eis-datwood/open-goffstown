@@ -22,6 +22,10 @@ private:
     bool bBackgroundBudget = false;
     void BackgroundBudget(bool Enable);
     void BeginChat();
+    void BeginSlash();   // opens the chat box with a slash typed, ready for a command
+    TArray<FString> ChatHistory;   // what this player has sent, oldest first
+    int32 HistoryAt = 0;
+    FString HistoryDraft;
     void CloseChat();
     TSharedPtr<class SWidget> ChatBox;
     TWeakPtr<class SEditableTextBox> ChatInput;
