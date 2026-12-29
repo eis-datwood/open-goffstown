@@ -1345,7 +1345,7 @@ AGoffLadder* AWalker::FocusedLadder() const
 }
 
 // Leans the held ladder against the surface under the crosshair. The ladder stretches (in whole segments)
-// so its top clears the aimed point by about 60 cm, up to ten metres.
+// so its top clears the top edge of the wall by about 70 cm, up to thirteen metres.
 void AWalker::PlaceLadder()
 {
     const FVector Eye = GetPawnViewLocation();
@@ -1356,6 +1356,19 @@ void AWalker::PlaceLadder()
     if (Out.IsNearlyZero() || FMath::Abs(Wall.ImpactNormal.Z) > .75) return;
     const double Sin = FMath::Sin(FMath::DegreesToRadians(AGoffLadder::Lean)), Cos = FMath::Cos(FMath::DegreesToRadians(AGoffLadder::Lean));
     const double FeetZ = GetActorLocation().Z - GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+    // Extension ladder: climb the wall in steps to find where it ends (an eave or parapet), and reach just past it.
+    // A gap of up to 1.5 m (a window with no collision) does not count as the end.
+    double EdgeZ = Wall.ImpactPoint.Z;
+    {
+        int32 Misses = 0;
+        for (double Z = Wall.ImpactPoint.Z + 40; Z < Wall.ImpactPoint.Z + 1100 && Misses < 3; Z += 50)
+        {
+            const FVector Near = FVector(Wall.ImpactPoint.X,Wall.ImpactPoint.Y,Z) + Out*40;
+            FHitResult Step;
+            if (GetWorld()->LineTraceSingleByChannel(Step,Near,Near - Out*90,ECC_Visibility,Query)) { Misses = 0; EdgeZ = Z; }
+            else ++Misses;
+        }
+    }
     double Length = AGoffLadder::SegmentLength, GroundZ = FeetZ;
     FVector Foot = Wall.ImpactPoint;
     for (int32 Pass=0;Pass<3;++Pass)
@@ -1365,7 +1378,7 @@ void AWalker::PlaceLadder()
         const FVector Start(Foot.X,Foot.Y,FeetZ + 150);
         if (!GetWorld()->LineTraceSingleByChannel(Ground,Start,Start - FVector(0,0,500),ECC_Visibility,Query)) return;
         GroundZ = Ground.ImpactPoint.Z;
-        Length = FMath::Clamp((Wall.ImpactPoint.Z + 60 - GroundZ)/Sin,AGoffLadder::SegmentLength,1000.);
+        Length = FMath::Clamp((EdgeZ + 70 - GroundZ)/Sin,AGoffLadder::SegmentLength,1300.);
     }
     Foot = FVector(Wall.ImpactPoint.X,Wall.ImpactPoint.Y,0) + Out*Length*Cos;
     Foot.Z = GroundZ;

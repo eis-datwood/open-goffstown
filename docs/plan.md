@@ -25,7 +25,7 @@ Run tools/test-paintball.ps1 with the default rules and a built editor. Also tes
 
 ## Ladder
 
-A Quixel Megascans ladder (private import in `PrivateLadder`, made by `tools/import_ladder.py`) hangs on the back wall of the 62 Alene garage as a pickup. The server places it (`AWalker::PlaceLadder`): it traces from the eye, leans the ladder at 75 degrees against the surface hit, finds the ground by tracing down, and stacks 258 cm mesh segments up to 8 m so the top reaches 60 cm above the aimed point. Climbing is flying movement along the foot to top line (`AWalker::Tick`), with the capsule held 46 cm off the ladder. At the top the server looks for a surface past the end (a roof or ledge) and steps the player onto it. Still to check in play: the garage position, net correction while climbing as a client, and roof-edge landings on each house.
+A Quixel Megascans ladder (private import in `PrivateLadder`, made by `tools/import_ladder.py`) hangs on the back wall of the 62 Alene garage as a pickup. The server places it (`AWalker::PlaceLadder`): it traces from the eye, leans the ladder at 75 degrees against the surface hit, finds the ground by tracing down, and stacks full-size 258 cm mesh segments up to 13 m so the top reaches 70 cm above the top edge of the wall (found by tracing up the wall). Climbing is flying movement along the foot to top line (`AWalker::Tick`), with the capsule held 46 cm off the ladder. At the top the server looks for a surface past the end (a roof or ledge) and steps the player onto it. Still to check in play: the garage position, net correction while climbing as a client, and roof-edge landings on each house.
 
 ## Sport bike prototype
 

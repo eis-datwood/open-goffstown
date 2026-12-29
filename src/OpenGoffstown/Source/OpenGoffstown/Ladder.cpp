@@ -31,7 +31,7 @@ void AGoffLadder::Build()
 {
     for (auto& Piece : Segments) if (Piece) Piece->DestroyComponent();
     Segments.Reset();
-    static UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr,TEXT("/Game/OpenGoffstown/PrivateLadder/SM_Ladder.SM_Ladder"));
+    UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr,TEXT("/Game/OpenGoffstown/PrivateLadder/SM_Ladder.SM_Ladder"));
     if (!Mesh || FootAt.Equals(TopAt)) return;
     const double Total = Length();
     const int32 Count = FMath::Max(1,FMath::CeilToInt(Total/SegmentLength));
