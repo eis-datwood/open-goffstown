@@ -66,9 +66,10 @@ void AGoffBear::BeginPlay()
         Walk = LoadObject<UAnimSequence>(nullptr,TEXT("/Game/OpenGoffstown/PrivateFalseBear/SK_FalseBear_Anim.SK_FalseBear_Anim"));
         if (Walk) GetMesh()->PlayAnimation(Walk,true);
         GetMesh()->bPauseAnims = false;
-        const FAttachmentTransformRules Rules(EAttachmentRule::SnapToTarget,false);
+        const FAttachmentTransformRules Rules(EAttachmentRule::SnapToTarget,EAttachmentRule::SnapToTarget,EAttachmentRule::KeepRelative,false);
         EyeL->AttachToComponent(GetMesh(),Rules,TEXT("eye_L"));
         EyeR->AttachToComponent(GetMesh(),Rules,TEXT("eye_R"));
+        EyeL->SetRelativeScale3D(FVector(.04f)); EyeR->SetRelativeScale3D(FVector(.04f));   // 4 cm, whatever scale the bone carries
     }
     if (auto* Glass = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/OpenGoffstown/PrivateFalseBear/M_BearEye.M_BearEye")))
     {
