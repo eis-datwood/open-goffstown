@@ -16,6 +16,7 @@ public:
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     bool Active() const { return !EventId.IsNone(); }
     FString StartPaintball(APlayerController* Host);
+    FString StartMidnight(APlayerController* Host);
     void Cancel(APlayerController* Host);
     void Fire(AWalker* Shooter);
     void Leaving(AWalker* Walker);
@@ -57,5 +58,6 @@ private:
     void PaintImpact(AActor* MovingTarget,FVector_NetQuantize Point,FVector_NetQuantizeNormal Normal,uint8 Team);
     TArray<TWeakObjectPtr<class UDecalComponent>> Marks;
     UPROPERTY(Transient) TObjectPtr<class UMaterialInterface> PaintMaterial;
+    float ClockBefore = -1.f;
     void Finish(const FString& Message);
 };

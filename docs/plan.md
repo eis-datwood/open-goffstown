@@ -25,7 +25,7 @@ Run tools/test-paintball.ps1 with the default rules and a built editor. Also tes
 
 ## Time of day
 
-`AGoffEvents::ClockHours` (replicated, negative means unset) is set by the host with `/timeset HHMM`. `ApplyClock` moves the map directional light along a noon-high arc, sets the sky light, adds a runtime moon light (not the atmosphere sun, so the sky stays dark) and an unbound post process volume that lowers exposure at night. The clock does not advance by itself and street and house lights are not tied to it yet. Check the night look in play and tune the moon strength and exposure bias.
+Midnight Mission to Mountainview (Escape > Server events): everyone on foot, the clock jumps to 0000, every player gets a flashlight and all are moved to the 62 Alene driveway. Cancelling restores the earlier clock. Objectives are not built yet. `AGoffEvents::ClockHours` (replicated, negative means unset) is set by the host with `/timeset HHMM`. `ApplyClock` moves the map directional light along a noon-high arc, sets the sky light, adds a runtime moon light (not the atmosphere sun, so the sky stays dark) and an unbound post process volume that lowers exposure at night. The clock does not advance by itself and street and house lights are not tied to it yet. Check the night look in play and tune the moon strength and exposure bias.
 
 ## Ladder
 

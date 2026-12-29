@@ -437,7 +437,9 @@ void UGoffGameInstance::Rebuild(bool bPause)
         };
         static const FEventChoice Choices[] = {
             {TEXT("Paintball"),TEXT("Paintball"),TEXT("2+ players on foot. Red starts at 62 Alene Lane and Blue at 54. Each opposing hit scores one point. Tagged players return to base with 5 seconds of protection. Hold Interact (default right mouse) to aim. Scroll for 2x, 4x or 8x."),
-             &AGoffEvents::StartPaintball}
+             &AGoffEvents::StartPaintball},
+            {TEXT("Midnight"),TEXT("Midnight Mission to Mountainview"),TEXT("Everyone on foot. Sets the town clock to midnight, gives every player a flashlight and moves them to the driveway at 62 Alene Lane. Cancel the round to restore the earlier time."),
+             &AGoffEvents::StartMidnight}
         };
         Box->SetEnabled(false);
         Surface->AddSlot()[SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))

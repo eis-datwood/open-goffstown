@@ -89,13 +89,15 @@ namespace
 
     FCarSpec Q5()
     {
-        return {TEXT("/Game/Vehicles/SportsCar/SKM_SportsCar.SKM_SportsCar"),
+        FCarSpec Car{TEXT("/Game/Vehicles/SportsCar/SKM_SportsCar.SKM_SportsCar"),
                 TEXT("/Game/Vehicles/SportsCar/ABP_SportsCar.ABP_SportsCar_C"),
                 TEXT("/Game/Vehicles/Q5/SM_Q5.SM_Q5"),
                 TEXT("/Game/Vehicles/Q5/SM_Q5Wheel.SM_Q5Wheel"),
                 {TEXT("Phys_Wheel_FL"),TEXT("Phys_Wheel_FR"),TEXT("Phys_Wheel_BL"),TEXT("Phys_Wheel_BR")},
                 {TEXT("Phys_Wheel_FL"),TEXT("Phys_Wheel_FR"),TEXT("Phys_Wheel_BL"),TEXT("Phys_Wheel_BR")},
                 1.0,FVector(22,-37,136),185,238,66,1850,UGoffQ5WheelFront::StaticClass(),UGoffQ5WheelRear::StaticClass(),0,true};
+        Car.HeadY=72; Car.HeadDrop=8; // the real lamps sit in the corners of the nose, 8 cm behind its face
+        return Car;
     }
 }
 
@@ -258,13 +260,14 @@ AGoffCar::AGoffCar(const FObjectInitializer& Init, const FCarSpec& Spec) : Super
         Piece->SetRelativeScale3D(FVector(.04,Spec.bBike ? .07 : .22,.05)/Spec.Scale*1.f);
         TailLenses.Add(Piece);
     }
-    for (double Side : (Spec.bBike ? TArray<double>{0.} : TArray<double>{-60.,60.}))
+    for (double Side : (Spec.bBike ? TArray<double>{0.} : TArray<double>{-Spec.HeadY,Spec.HeadY}))
     {
         USpotLightComponent* Lamp = CreateDefaultSubobject<USpotLightComponent>(*FString::Printf(TEXT("Lamp%d"),Side<0));
         Lamp->SetupAttachment(GetMesh());
-        Lamp->SetRelativeLocation(FVector(Spec.HeadX,Spec.bBike ? Side*.15 : Side,Spec.HeadZ));
+        Lamp->SetRelativeLocation(FVector(Spec.HeadX-Spec.HeadDrop,Spec.bBike ? Side*.15 : Side,Spec.HeadZ));
+        Lamp->SetRelativeRotation(FRotator(-1.5,0,0));
         Lamp->SetIntensityUnits(ELightUnits::Candelas);
-        Lamp->SetIntensity(45000);
+        Lamp->SetIntensity(22000);
         Lamp->SetAttenuationRadius(10000);
         Lamp->SetSourceRadius(6);
         Lamp->SetSoftSourceRadius(25);

@@ -42,6 +42,7 @@ struct FCarSpec
     double TireYaw;   // left tires; right tires are turned 180 more
     bool bCustomAxles = false;
     bool bBike = false;
+    double HeadY = 60, HeadDrop = 0;   // headlamp half spacing and setback, mesh units
     double TailX = 0, TailZ = 0;   // tail lamps in mesh units; zero puts them just inside the rear of the headlight position
 };
 

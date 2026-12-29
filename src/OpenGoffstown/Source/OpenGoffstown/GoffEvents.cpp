@@ -108,6 +108,39 @@ FString AGoffEvents::StartPaintball(APlayerController* Host)
     return {};
 }
 
+FString AGoffEvents::StartMidnight(APlayerController* Host)
+{
+    if (!HasAuthority() || !Host || !Host->IsLocalController() || Active()) return TEXT("Unavailable");
+    TArray<AWalker*> Players;
+    for (auto It=GetWorld()->GetPlayerControllerIterator(); It; ++It)
+    {
+        auto* PC = It->Get();
+        auto* Walker = PC ? Cast<AWalker>(PC->GetPawn()) : nullptr;
+        if (!Walker || Walker->GetAttachParentActor() || Walker->Ride.IsValid())
+            return TEXT("Everyone must be on foot.");
+        Players.Add(Walker);
+    }
+    if (Players.IsEmpty()) return TEXT("No players.");
+    TArray<FVector> Spots;
+    for (AWalker* Player : Players)
+    {
+        FVector Spot;
+        if (!BaseSpot(Player,1,Spots,Spot)) return TEXT("The driveway at 62 Alene Lane is blocked.");
+        Spots.Add(Spot);
+    }
+    EventId = TEXT("Midnight");
+    Result.Reset();
+    ClockBefore = ClockHours;
+    SetClock(0.f);
+    for (int32 I=0; I<Players.Num(); ++I)
+    {
+        if (auto* Bag = Players[I]->GetInventory()) Bag->Add(TEXT("flashlight"));
+        ReturnToBase(Players[I],Spots[I]);
+    }
+    ForceNetUpdate();
+    return {};
+}
+
 void AGoffEvents::Cancel(APlayerController* Host)
 {
     if (HasAuthority() && Host && Host->IsLocalController() && Active()) Finish(TEXT("Event cancelled"));
