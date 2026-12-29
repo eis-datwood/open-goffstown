@@ -35,7 +35,7 @@ void AGoffLadder::Build()
     if (!Mesh || FootAt.Equals(TopAt)) return;
     const double Total = Length();
     const int32 Count = FMath::Max(1,FMath::CeilToInt(Total/SegmentLength));
-    const double Step = Total/Count;
+    // Whole segments at their true size: the last one overlaps the one below it rather than stretching.
     // Mesh X runs along the ladder and Z is its flat face, which looks out from the wall.
     const FQuat Turn = FRotationMatrix::MakeFromXZ(Up(),OutDir).ToQuat();
     for (int32 I=0;I<Count;++I)
@@ -44,8 +44,7 @@ void AGoffLadder::Build()
         Piece->SetStaticMesh(Mesh);
         Piece->SetupAttachment(RootComponent);
         Piece->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-        Piece->SetWorldLocationAndRotation(FootAt + Up()*(Step*(I+.5)) + OutDir*6.,Turn);
-        Piece->SetRelativeScale3D(FVector(Step/SegmentLength,1,1));
+        Piece->SetWorldLocationAndRotation(FootAt + Up()*(I < Count-1 ? SegmentLength*(I+.5) : FMath::Max(Total,SegmentLength) - SegmentLength*.5) + OutDir*6.,Turn);
         Piece->RegisterComponent();
         Segments.Add(Piece);
     }

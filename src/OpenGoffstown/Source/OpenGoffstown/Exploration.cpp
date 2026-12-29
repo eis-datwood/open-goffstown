@@ -1345,7 +1345,7 @@ AGoffLadder* AWalker::FocusedLadder() const
 }
 
 // Leans the held ladder against the surface under the crosshair. The ladder stretches (in whole segments)
-// so its top clears the aimed point by about 60 cm, up to eight metres.
+// so its top clears the aimed point by about 60 cm, up to ten metres.
 void AWalker::PlaceLadder()
 {
     const FVector Eye = GetPawnViewLocation();
@@ -1365,7 +1365,7 @@ void AWalker::PlaceLadder()
         const FVector Start(Foot.X,Foot.Y,FeetZ + 150);
         if (!GetWorld()->LineTraceSingleByChannel(Ground,Start,Start - FVector(0,0,500),ECC_Visibility,Query)) return;
         GroundZ = Ground.ImpactPoint.Z;
-        Length = FMath::Clamp((Wall.ImpactPoint.Z + 60 - GroundZ)/Sin,AGoffLadder::SegmentLength,800.);
+        Length = FMath::Clamp((Wall.ImpactPoint.Z + 60 - GroundZ)/Sin,AGoffLadder::SegmentLength,1000.);
     }
     Foot = FVector(Wall.ImpactPoint.X,Wall.ImpactPoint.Y,0) + Out*Length*Cos;
     Foot.Z = GroundZ;

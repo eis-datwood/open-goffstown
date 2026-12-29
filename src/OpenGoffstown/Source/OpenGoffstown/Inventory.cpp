@@ -4,6 +4,7 @@
 #include "Components/PointLightComponent.h"
 #include "ProceduralMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Math/RotationMatrix.h"
 #include "Materials/MaterialInstanceDynamic.h"
 
 namespace
@@ -190,8 +191,9 @@ void APickup::Build()
         C->SetStaticMesh(LoadObject<UStaticMesh>(nullptr,TEXT("/Game/OpenGoffstown/PrivateLadder/SM_Ladder.SM_Ladder")));
         C->SetupAttachment(RootComponent);
         C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-        C->SetRelativeRotation(FRotator(90,0,0));
-        C->SetRelativeLocation(FVector(6,0,130));
+        // Stored flat along the wall, rungs facing out, at shoulder height.
+        C->SetRelativeRotation(FRotationMatrix::MakeFromXZ(FVector(0,1,0),FVector(1,0,0)).Rotator());
+        C->SetRelativeLocation(FVector(6,0,150));
         C->RegisterComponent();
         Parts.Add(C);
         return;

@@ -77,7 +77,7 @@ public:
     void Init(FName Id);
     FName GetItemId() const { return ItemId; }
     // Height above the actor origin that the aim test uses: a ladder stands up, the rest lie on the ground.
-    double FocusHeight() const { return ItemId == TEXT("ladder") ? 130. : 6.; }
+    double FocusHeight() const { return ItemId == TEXT("ladder") ? 150. : 6.; }
     FString Label() const { const FItemDef* Def = FindItem(ItemId); return Def ? Def->Label : TEXT("Item"); }
     // Local, cosmetic: brighten the glow while a player is aiming at it.
     void SetFocused(bool bOn);
