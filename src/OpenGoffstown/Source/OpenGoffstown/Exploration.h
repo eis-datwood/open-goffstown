@@ -169,6 +169,7 @@ private:
     float SentGas = 0, SentBrake = 0, SentSteer = 0; bool bSentHand = false; double SentAt = 0;
 
     UFUNCTION(Server,Reliable) void ServerSelect(int32 Slot);
+    UFUNCTION(Server,Reliable) void ServerDrop();
     UFUNCTION(Server,Reliable) void ServerPrimary();
     UFUNCTION(Server,Reliable) void ServerSetSkin(uint8 Value);
     UFUNCTION(NetMulticast,Reliable) void MulticastSwing(float Length, bool bTool);

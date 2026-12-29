@@ -172,10 +172,12 @@ void APickup::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeP
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(APickup,ItemId);
+    DOREPLIFETIME(APickup,bFlat);
 }
 
-void APickup::Init(FName Id)
+void APickup::Init(FName Id,bool bOnGround)
 {
+    bFlat = bOnGround;
     ItemId = Id;
     Build();
 }
@@ -191,9 +193,9 @@ void APickup::Build()
         C->SetStaticMesh(LoadObject<UStaticMesh>(nullptr,TEXT("/Game/OpenGoffstown/PrivateLadder/SM_Ladder.SM_Ladder")));
         C->SetupAttachment(RootComponent);
         C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-        // Stored flat along the wall, rungs facing out, at shoulder height.
-        C->SetRelativeRotation(FRotationMatrix::MakeFromXZ(FVector(0,1,0),FVector(1,0,0)).Rotator());
-        C->SetRelativeLocation(FVector(6,0,150));
+        // Stored flat along the wall, rungs facing out, at shoulder height. Dropped, it lies on the ground.
+        C->SetRelativeRotation(FRotationMatrix::MakeFromXZ(FVector(0,1,0),bFlat ? FVector(0,0,1) : FVector(1,0,0)).Rotator());
+        C->SetRelativeLocation(bFlat ? FVector(0,0,8) : FVector(6,0,150));
         C->RegisterComponent();
         Parts.Add(C);
         return;

@@ -698,6 +698,8 @@ void AWalker::SetupPlayerInputComponent(UInputComponent* Input)
     int32 Slot = 0;
     for (FKey Key : {EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five,EKeys::Six})
         Bindings->BindAction(Action(Key),ETriggerEvent::Started,this,&AWalker::Choose,Slot++);
+    Bindings->BindAction(Action(GoffSettings::Key(EBind::Drop)),ETriggerEvent::Started,this,&AWalker::ServerDrop);
+    Bindings->BindAction(Action(GoffSettings::Key(EBind::DropPad)),ETriggerEvent::Started,this,&AWalker::ServerDrop);
     Bindings->BindAction(Action(EKeys::MouseScrollUp),ETriggerEvent::Started,this,&AWalker::ScrollWheel,-1);
     Bindings->BindAction(Action(EKeys::MouseScrollDown),ETriggerEvent::Started,this,&AWalker::ScrollWheel,1);
     Bindings->BindAction(Action(EKeys::PageUp),ETriggerEvent::Started,this,&AWalker::ZoomFollow,-1);
@@ -978,6 +980,25 @@ void AWalker::Cycle(int32 Step)
 }
 
 void AWalker::ServerSelect_Implementation(int32 Slot) { if (!EventTeam) Inventory->Select(Slot); }
+
+// Puts one of the held item on the ground just ahead, where anyone can pick it up.
+void AWalker::ServerDrop_Implementation()
+{
+    if (EventTeam || bSeated || bDowned || Climbing) return;
+    const FName Id = Inventory->GetHeldId();
+    if (Id.IsNone() || !FindItem(Id)) return;
+    const FVector Ahead = GetActorLocation() + GetActorForwardVector()*90;
+    FHitResult Ground;
+    FCollisionQueryParams Query(TEXT("DropItem"),false,this);
+    const FVector Start = Ahead + FVector(0,0,60);
+    const FVector Place = GetWorld()->LineTraceSingleByChannel(Ground,Start,Start - FVector(0,0,400),ECC_Visibility,Query)
+        ? FVector(Ground.ImpactPoint) : Ahead - FVector(0,0,GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+    if (auto* Item = GetWorld()->SpawnActor<APickup>(Place,FRotator(0,GetActorRotation().Yaw + 90,0)))
+    {
+        Item->Init(Id,true);
+        Inventory->Remove(Id);
+    }
+}
 
 void AWalker::ServerPrimary_Implementation()
 {
