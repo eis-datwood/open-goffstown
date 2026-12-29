@@ -1127,8 +1127,8 @@ void AWalker::Tick(float Delta)
     {
         // Stay on the rails: slide along the ladder and nothing else.
         const double Reach = Climbing->Length();
-        const double S = FVector::DotProduct(GetActorLocation() - Climbing->Foot(),Climbing->Up());
-        if (HasAuthority() && S <= 8) { StopClimb(Climbing->Foot() + Climbing->Out()*70); return; }
+        const double S = Climbing->Along(GetActorLocation());
+        if (HasAuthority() && S <= 8) { StopClimb(Climbing->Foot() + Climbing->Out()*70 + FVector(0,0,GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 4)); return; }
         if (HasAuthority() && S >= Reach - 12)
         {
             // Over the top: step onto whatever lies just past the ladder end (a roof or a ledge), if anything does.
@@ -1380,7 +1380,7 @@ void AWalker::StartClimb(AGoffLadder* Ladder)
     const FVector Here = GetActorLocation();
     if (FVector::DistSquared(Here,FMath::ClosestPointOnSegment(Here,Ladder->Foot(),Ladder->Top())) > FMath::Square(260.)) return;
     for (TActorIterator<AWalker> Other(GetWorld());Other;++Other) if (*Other != this && Other->Climbing == Ladder) return;
-    const double S = FMath::Clamp(FVector::DotProduct(Here - Ladder->Foot(),Ladder->Up()),30.,Ladder->Length() - 40);
+    const double S = FMath::Clamp(Ladder->Along(Here),30.,Ladder->Length() - 40);
     Climbing = Ladder;
     SetActorLocation(Ladder->ClimbPoint(S),false,nullptr,ETeleportType::TeleportPhysics);
     ApplyClimb();

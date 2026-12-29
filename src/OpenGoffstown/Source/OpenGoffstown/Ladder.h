@@ -24,7 +24,10 @@ public:
     double Length() const { return (TopAt-FootAt).Size(); }
     FVector Up() const { return (TopAt-FootAt).GetSafeNormal(); }
     // Where a climber's capsule centre sits at distance S along the ladder.
-    FVector ClimbPoint(double S) const { return FootAt + Up()*S + OutDir*46.; }
+    // The capsule hangs on the front of the ladder with its feet near rung S, so its centre sits a half height up.
+    FVector Hang() const { return OutDir*46. + FVector(0,0,92); }
+    FVector ClimbPoint(double S) const { return FootAt + Up()*S + Hang(); }
+    double Along(FVector Centre) const { return FVector::DotProduct(Centre - Hang() - FootAt,Up()); }
 private:
     UPROPERTY(ReplicatedUsing=Build) FVector_NetQuantize FootAt;
     UPROPERTY(ReplicatedUsing=Build) FVector_NetQuantize TopAt;
