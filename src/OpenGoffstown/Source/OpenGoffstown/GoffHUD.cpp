@@ -72,12 +72,18 @@ void AGoffHUD::DrawEventScoreboard()
         const float Beat = FMath::Frac(AGoffEvents::CountSeconds - Elapsed);
         const float Fade = FMath::Sin(PI*(1.f - (Beat == 0.f ? 1.f : Beat)));
         const FString Name = State->CountTitle.ToUpper() + TEXT(" IS STARTING");
+        const float Alpha = FMath::Clamp(FMath::Sqrt(FMath::Max(Fade,0.f)),0.f,1.f);
+        DrawRect(FLinearColor(0,0,0,.5f),0,0,Canvas->SizeX,Canvas->SizeY);
         float W,H;
-        GetTextSize(Name,W,H,Font,1.6f);
-        DrawText(Name,FLinearColor(1,1,1,.9f),Mid-W*.5f,Canvas->SizeY*.28f,Font,1.6f);
+        GetTextSize(Name,W,H,Font,1.8f);
+        DrawRect(FLinearColor(0,0,0,.92f),Mid-W*.5f-24,Canvas->SizeY*.25f-10,W+48,H+20);
+        DrawText(Name,FLinearColor::White,Mid-W*.5f,Canvas->SizeY*.25f,Font,1.8f);
         const FString Digit = FString::FromInt(Number);
-        GetTextSize(Digit,W,H,Font,9.f);
-        DrawText(Digit,FLinearColor(1,.85f,.5f,FMath::Clamp(Fade,0.f,1.f)),Mid-W*.5f,Canvas->SizeY*.5f-H*.5f,Font,9.f);
+        GetTextSize(Digit,W,H,Font,10.f);
+        const float X = Mid-W*.5f, Y = Canvas->SizeY*.5f-H*.5f;
+        for (const FVector2D& Off : {FVector2D(-6,0),FVector2D(6,0),FVector2D(0,-6),FVector2D(0,6),FVector2D(6,6),FVector2D(-6,-6)})
+            DrawText(Digit,FLinearColor(0,0,0,Alpha),X+Off.X,Y+Off.Y,Font,10.f);
+        DrawText(Digit,FLinearColor(1,.9f,.45f,Alpha),X,Y,Font,10.f);
         return;
     }
     if (!State->Active())
