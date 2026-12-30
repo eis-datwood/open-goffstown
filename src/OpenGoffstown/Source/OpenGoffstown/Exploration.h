@@ -161,10 +161,6 @@ private:
     void ApplyView();
     void ResolveStrike();
     void TickBlower(float Delta);
-    UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> Leaves;
-    TArray<FVector> LeafVelocity;
-    TArray<float> LeafAge, LeafLife;
-    double NextBlowSound = 0;
     void Strike(const FHitResult& Hit, float Damage, const FVector& Direction);
 
     UFUNCTION(Server,Reliable) void ServerRun(bool Running);

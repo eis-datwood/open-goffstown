@@ -29,7 +29,7 @@ Midnight Mission to Mountainview (Escape > Server events): everyone on foot, the
 
 ## Leaf blower
 
-A private model (`blender/scripts/leaf_blower.py` scales it to 85 cm with the grip at the origin and the nozzle on +X; `tools/import_leaf_blower.py` imports it to `PrivateBlower`) is the inventory item `blower`, a toggle like the flashlight (it reuses `bTorch`, cleared when the held item changes or the blower is dropped). A `APickup` hangs on the garage back wall at frame X 480 (ladder is at 700). `AWalker::TickBlower` animates cosmetic leaves from the nozzle on every machine and, on the server, pushes characters (`AddImpulse`) and simulating props inside a cone 5.2 m long. The source texture is a product photo with the maker's name and logos baked in, so check that before publishing a release with it. Still to check in play: the third person hand orientation, the garage position along the wall, and how the push feels on a client.
+A private model (`blender/scripts/leaf_blower.py` scales it to 85 cm with the grip at the origin and the nozzle on +X; `tools/import_leaf_blower.py` imports it to `PrivateBlower`) is the inventory item `blower`, a toggle like the flashlight (it reuses `bTorch`, cleared when the held item changes or the blower is dropped). A `APickup` hangs on the garage back wall at frame X 480 (ladder is at 700). `AWalker::TickBlower` on the server pushes characters (`AddImpulse`) and simulating props inside a cone 5.2 m long. The source texture is a product photo with the maker's name and logos baked in, so check that before publishing a release with it. Still to check in play: the third person hand orientation, the garage position along the wall, and how the push feels on a client.
 
 ## Ladder
 
