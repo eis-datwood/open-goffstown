@@ -42,6 +42,8 @@ struct FCarSpec
     double TireYaw;   // left tires; right tires are turned 180 more
     bool bCustomAxles = false;
     bool bBike = false;
+    double HeadY = 60, HeadDrop = 0;   // headlamp half spacing and setback, mesh units
+    double TailX = 0, TailZ = 0;   // tail lamps in mesh units; zero puts them just inside the rear of the headlight position
 };
 
 // A drivable off-road car. The player walks up and right-clicks to get in; F or right
@@ -91,6 +93,8 @@ public:
     FVector ChasePivot() const { return ChaseCenter + FVector(0,0,BoomRest); }
     double ChaseYaw() const { return FollowYaw; }
     FVector SeatEye(const AWalker* Rider) const;
+    // How far from the vehicle's origin a right click can board it, in cm.
+    virtual double BoardingReach() const { return 440; }
     bool NeedsOutsideView(bool AlreadyOutside) const
     {
         return GetActorUpVector().Z < (AlreadyOutside ? .5 : .25);
@@ -109,6 +113,10 @@ private:
     UPROPERTY() TObjectPtr<class USpringArmComponent> Boom;
     UPROPERTY() TObjectPtr<class UCameraComponent> Eyes;
     UPROPERTY() TArray<TObjectPtr<class USpotLightComponent>> Lamps;
+    UPROPERTY() TArray<TObjectPtr<class UPointLightComponent>> TailGlows;
+    UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> TailLenses;
+    UPROPERTY() TArray<TObjectPtr<class UMaterialInstanceDynamic>> TailPaint;
+    UPROPERTY(ReplicatedUsing=ApplyLamps) bool bBraking = false;
     UPROPERTY(Replicated) TObjectPtr<AWalker> Driver;
     UPROPERTY(Replicated) TObjectPtr<AWalker> Passenger;
     UPROPERTY(ReplicatedUsing=ApplyLamps) bool bLamps = false;
@@ -159,8 +167,8 @@ class AGoffSportBike : public AGoffCar
     GENERATED_BODY()
 public:
     AGoffSportBike(const FObjectInitializer& Init);
-    virtual void BeginPlay() override;
     virtual void Tick(float Delta) override;
+    virtual double BoardingReach() const override { return 190; }   // a bike is short: stand next to it
 private:
     UPROPERTY() TObjectPtr<class UPoseableMeshComponent> Pilot;
     UPROPERTY() TArray<TObjectPtr<USceneComponent>> Wheels;

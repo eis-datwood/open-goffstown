@@ -39,8 +39,16 @@ public:
     // Server only. Tile (0,0) is the Alene Lane pilot. X grows east, Y south.
     UFUNCTION(BlueprintCallable) void Unlock(FIntPoint Tile);
     // One tile edge in centimeters. Matches the 1008 m pilot landscape.
+#if WITH_EDITOR
+    void CheckSchoolRoute();
+    void LoadSchoolForPhoto();
+#endif
     static constexpr double TileSize = 100800.;
 private:
+    void UpdateStreaming();
+    TMap<FIntPoint,TWeakObjectPtr<class ULevelStreamingDynamic>> Streams;
+    TArray<FIntPoint> VisibleTiles;
+    double NextStreamCheck = 0;
     UPROPERTY(ReplicatedUsing=Rebuild) TArray<FIntPoint> Unlocked;
     UPROPERTY() TArray<TObjectPtr<class UInstancedStaticMeshComponent>> Curtains;
     UPROPERTY() TArray<TObjectPtr<class UMaterialInstanceDynamic>> Shimmer;
@@ -64,12 +72,14 @@ private:
     UFUNCTION() void ApplyTreeCollision();
 public:
     void RefreshDrawDistance();
+    void StreamTrees(FIntPoint Cell, bool Visible);
     virtual void BeginPlay() override;
     // Add one tree by hand (species 0 pine, 1 aspen, 2 oak). It joins the same instanced stands as the
     // woodland, so thousands of trees stay a handful of draw calls. NearZ says where the ground should be.
     void Plant(int32 Species,double X,double Y,double NearZ,double Height,double Yaw);
 private:
     UPROPERTY() TArray<TObjectPtr<class UInstancedStaticMeshComponent>> Stands;
+    TMultiMap<FIntPoint,TWeakObjectPtr<UInstancedStaticMeshComponent>> TileStands;
 };
 
 // Utility poles from the town's mapped pole points, strung with sagging wires.

@@ -105,6 +105,9 @@ static const TCHAR* TownMap = TEXT("/Game/OpenGoffstown/LocalGIS/AleneTown");
 static const TCHAR* CreditsText = TEXT(
     "Open Goffstown\n\n"
     "Map data: Town of Goffstown GIS and NH GIS.\n\n"
+    "Motorcycle (Face Layers Blender Add-on 3d Model) by Split Studios (Fab, CC BY). Split into body and wheels. creativecommons.org/licenses/by/4.0/\n"
+    "False Bear by Cherryvania (Fab, CC BY). Walk animation added. creativecommons.org/licenses/by/4.0/\n"
+    "Metal Ladder by Quixel Megascans (Fab).\n"
     "Classic M4 by SpatialNeglect (Fab, CC BY). Combined mesh and adapted materials. creativecommons.org/licenses/by/4.0/\n"
     "Wood Utility Poles by Eleanie (CC-BY 4.0).\n"
     "025_Grass turf texture by NoblesseOblige-No.1 (CC-BY 4.0).\n"
@@ -435,7 +438,9 @@ void UGoffGameInstance::Rebuild(bool bPause)
         };
         static const FEventChoice Choices[] = {
             {TEXT("Paintball"),TEXT("Paintball"),TEXT("2+ players on foot. Red starts at 62 Alene Lane and Blue at 54. Each opposing hit scores one point. Tagged players return to base with 5 seconds of protection. Hold Interact (default right mouse) to aim. Scroll for 2x, 4x or 8x."),
-             &AGoffEvents::StartPaintball}
+             &AGoffEvents::StartPaintball},
+            {TEXT("Midnight"),TEXT("Midnight Mission to Mountainview"),TEXT("Everyone on foot. Sets the town clock to midnight, gives every player a flashlight and moves them to the driveway at 62 Alene Lane. Cancel the round to restore the earlier time."),
+             &AGoffEvents::StartMidnight}
         };
         Box->SetEnabled(false);
         Surface->AddSlot()[SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
@@ -464,10 +469,10 @@ void UGoffGameInstance::Rebuild(bool bPause)
                     Play();
                 })];
             else if (State && !State->Active())
-                List->AddSlot()[Button(*(FString(TEXT("Start ")) + Choice.Title),[this,Start=Choice.Start]{
+                List->AddSlot()[Button(*(FString(TEXT("Start ")) + Choice.Title),[this,Start=Choice.Start,Title=FString(Choice.Title)]{
                     if (auto* Current = GetWorld()->GetGameState<AGoffEvents>())
                     {
-                        EventNotice = (Current->*Start)(LocalPC());
+                        EventNotice = Current->Countdown(LocalPC(),Title,Start);
                         if (EventNotice.IsEmpty()) Play(); else Rebuild(true);
                     }
                 })];

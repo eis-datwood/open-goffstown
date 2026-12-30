@@ -4,14 +4,18 @@
 #include "Components/PointLightComponent.h"
 #include "ProceduralMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Math/RotationMatrix.h"
 #include "Materials/MaterialInstanceDynamic.h"
 
 namespace
 {
+    constexpr const TCHAR* PaintPathPickup = TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial");
     const FItemDef Catalog[] = {
         {TEXT("hammer"),    TEXT("Hammer"),       50, 190, .85f, false},
         {TEXT("bat"),       TEXT("Baseball bat"), 35, 240, .70f, false},
         {TEXT("flashlight"),TEXT("Flashlight"),    0,   0, .30f, true},
+        {TEXT("ladder"),    TEXT("Ladder"),        8, 150, .60f, false},
+        {TEXT("blower"),    TEXT("Leaf blower"),   0,   0, .30f, true},
         {TEXT("fists"),     TEXT("Fists"),         8, 150, .50f, false},
     };
 }
@@ -47,6 +51,18 @@ void UInventoryComponent::Add(FName Id,int32 Count)
     Changed.Broadcast();
 }
 
+void UInventoryComponent::Remove(FName Id)
+{
+    if (!GetOwner() || !GetOwner()->HasAuthority()) return;
+    const int32 Index = Items.IndexOfByPredicate([&](const FItemStack& S) { return S.Id == Id; });
+    if (Index == INDEX_NONE) return;
+    if (--Items[Index].Count > 0) { Changed.Broadcast(); return; }
+    Items.RemoveAt(Index);
+    Selected = INDEX_NONE;
+    HeldId = NAME_None;
+    Changed.Broadcast();
+}
+
 void UInventoryComponent::Select(int32 Slot)
 {
     if (!GetOwner() || !GetOwner()->HasAuthority()) return;
@@ -69,6 +85,17 @@ double BatRadius(double Z)
 UPrimitiveComponent* MakeItemPart(UObject* Owner,const FItemPart& P,UMaterialInterface* Paint,UMaterialInstanceDynamic*& Material)
 {
     UPrimitiveComponent* Part;
+    if (P.Shape == 4)
+    {
+        // The leaf blower: a modelled mesh with its own material, grip at the origin and nozzle toward +X.
+        auto* Model = NewObject<UStaticMeshComponent>(Owner);
+        Model->SetStaticMesh(LoadObject<UStaticMesh>(nullptr,TEXT("/Game/OpenGoffstown/PrivateBlower/SM_Blower.SM_Blower")));
+        if (auto* Skin = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/OpenGoffstown/PrivateBlower/M_Blower.M_Blower")))
+            Model->SetMaterial(0,Skin);
+        Model->SetRelativeLocation(P.Place);
+        Model->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        return Model;
+    }
     if (P.Shape == 3)
     {
         auto* Lathe = NewObject<UProceduralMeshComponent>(Owner);
@@ -123,6 +150,13 @@ void ItemParts(FName Id,TArray<FItemPart>& Out)
         Out = {{true,{0,0,19},{3.2,3.2,38},TEXT("A57955")},
                {false,{0,0,41},{16,5,6.5},TEXT("8A8F96")},
                {false,{-9.5,0,40},{4,2.5,6},TEXT("8A8F96")}};
+    else if (Id == TEXT("ladder")) // A short stand-in for the hotbar icon and the carried item.
+    {
+        Out = {{true,{-9,0,40},{3,3,120},TEXT("8A8F96")},{true,{9,0,40},{3,3,120},TEXT("8A8F96")}};
+        for (int32 I=0;I<6;++I) Out.Add({false,{0,0,-10.f+I*22.f},{18,2,2},TEXT("B8BCC2")});
+    }
+    else if (Id == TEXT("blower"))
+        Out = {{4,{0,0,0},{85,16,24},TEXT("F2B700")}};   // Size and colour only feed the hotbar icon.
     else if (Id == TEXT("flashlight"))
         Out = {{true,{0,0,9},{4,4,18},TEXT("2B2F36")},
                {true,{0,0,21},{6.4,6.4,8},TEXT("6B7078")},
@@ -153,10 +187,12 @@ void APickup::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeP
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(APickup,ItemId);
+    DOREPLIFETIME(APickup,bFlat);
 }
 
-void APickup::Init(FName Id)
+void APickup::Init(FName Id,bool bOnGround)
 {
+    bFlat = bOnGround;
     ItemId = Id;
     Build();
 }
@@ -165,6 +201,46 @@ void APickup::Build()
 {
     for (auto& Part : Parts) if (Part) Part->DestroyComponent();
     Parts.Reset();
+    if (ItemId == TEXT("ladder"))
+    {
+        // The real ladder hangs upright with its flat face toward +X, so the back rests against the wall behind.
+        auto* C = NewObject<UStaticMeshComponent>(this);
+        C->SetStaticMesh(LoadObject<UStaticMesh>(nullptr,TEXT("/Game/OpenGoffstown/PrivateLadder/SM_Ladder.SM_Ladder")));
+        C->SetupAttachment(RootComponent);
+        C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        // Stored flat along the wall, rungs facing out, at shoulder height. Dropped, it lies on the ground.
+        C->SetRelativeRotation(FRotationMatrix::MakeFromXZ(FVector(0,1,0),bFlat ? FVector(0,0,1) : FVector(1,0,0)).Rotator());
+        C->SetRelativeLocation(bFlat ? FVector(0,0,8) : FVector(6,0,150));
+        C->RegisterComponent();
+        Parts.Add(C);
+        return;
+    }
+    if (ItemId == TEXT("blower"))
+    {
+        // Hung on the wall by its handle, the nozzle running along the wall; dropped, it lies on its side.
+        TArray<FItemPart> Model;
+        ItemParts(ItemId,Model);
+        auto* Paint = LoadObject<UMaterialInterface>(nullptr,PaintPathPickup);
+        UMaterialInstanceDynamic* Unused = nullptr;
+        auto* C = MakeItemPart(this,Model[0],Paint,Unused);
+        C->SetupAttachment(RootComponent);
+        C->SetRelativeRotation(bFlat ? FRotator(0,0,90) : FRotator(0,90,0));
+        C->SetRelativeLocation(bFlat ? FVector(0,0,12) : FVector(8,-10,150));
+        C->RegisterComponent();
+        Parts.Add(C);
+        if (!bFlat)
+            for (const double Along : {-8.,32.})   // two pegs under the body
+            {
+                UMaterialInstanceDynamic* Peg = nullptr;
+                UPrimitiveComponent* P = MakeItemPart(this,{1,{0,0,0},{2.2,2.2,12},TEXT("3A3D42")},Paint,Peg);
+                P->SetupAttachment(RootComponent);
+                P->SetRelativeRotation(FRotator(90,0,0));
+                P->SetRelativeLocation(FVector(6,-10+Along,129));
+                P->RegisterComponent();
+                Parts.Add(P);
+            }
+        return;
+    }
     TArray<FItemPart> Recipe;
     ItemParts(ItemId,Recipe);
     auto* Paint = LoadObject<UMaterialInterface>(nullptr,TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));

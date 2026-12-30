@@ -4,7 +4,7 @@ import sys
 import numpy as np
 from PIL import Image
 
-folder = Path(__file__).resolve().parent / "processed/alene-lane"
+folder = Path(__file__).resolve().parent / "processed"/(sys.argv[sys.argv.index("--tile")+1] if "--tile" in sys.argv else "alene-lane")
 dem = np.asarray(Image.open(folder/"AleneLane.png"), dtype=np.float32)/128
 town = "--town" in sys.argv
 distance = np.load(folder/("town-edge.npy" if town else "edge.npy"))

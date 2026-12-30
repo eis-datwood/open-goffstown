@@ -6,6 +6,7 @@
 #include "IImageWrapper.h"
 #include "IImageWrapperModule.h"
 #include "Landscape.h"
+#include "Materials/MaterialExpressionConstant2Vector.h"
 #include "Misc/FileHelper.h"
 #include "Misc/PackageName.h"
 #include "Components/SplineComponent.h"
@@ -41,19 +42,19 @@ static bool SaveSurfaceAsset(UObject* Asset)
     return !FPaths::FileExists(File) && UPackage::SavePackage(Package,Asset,*File,Args);
 }
 
-static bool MakeGround(ALandscape* Land, const FString& Folder, bool Town)
+static bool MakeGround(ALandscape* Land, const FString& Folder, bool Town, const FString& Suffix, FIntPoint Tile)
 {
     constexpr int32 Size = 2048;
     TArray<uint8> Data;
     if (!FFileHelper::LoadFileToArray(Data, *(Folder / (Town ? TEXT("TownGround.bgra") : TEXT("Ground.bgra")))) ||
         Data.Num() != Size*Size*4) return false;
-    auto* Texture = NewSurfaceAsset<UTexture2D>(TEXT("GroundColor"),Town);
+    auto* Texture = NewSurfaceAsset<UTexture2D>(*(FString(TEXT("GroundColor"))+Suffix),Town);
     Texture->Source.Init(Size,Size,1,1,TSF_BGRA8,Data.GetData());
     Texture->SRGB = true;
     Texture->AddressX = Texture->AddressY = TA_Clamp;
     Texture->PostEditChange();
     if (!SaveSurfaceAsset(Texture)) return false;
-    auto* Mat = NewSurfaceAsset<UMaterial>(TEXT("GroundCover"),Town);
+    auto* Mat = NewSurfaceAsset<UMaterial>(*(FString(TEXT("GroundCover"))+Suffix),Town);
     auto Node = [Mat]<class T>(int32 X,int32 Y) {
         return CastChecked<T>(UMaterialEditingLibrary::CreateMaterialExpression(Mat,T::StaticClass(),X,Y));
     };
@@ -68,7 +69,10 @@ static bool MakeGround(ALandscape* Land, const FString& Folder, bool Town)
     Scale->ConstB = 1.f / 100850.f;
     auto* Offset = Node.operator()<UMaterialExpressionAdd>(-760,0);
     Offset->A.Connect(0,Scale);
-    Offset->ConstB = .5f;
+    auto* UV = Node.operator()<UMaterialExpressionConstant2Vector>(-960,200);
+    UV->R = .5f - Tile.X * (100800.f / 100850.f);
+    UV->G = .5f - Tile.Y * (100800.f / 100850.f);
+    Offset->B.Connect(0,UV);
     auto* Sample = Node.operator()<UMaterialExpressionTextureSample>(-560,0);
     Sample->Texture = Texture;
     Sample->Coordinates.Connect(0,Offset);
@@ -216,6 +220,33 @@ static bool MakeRoad(UWorld* World, const FString& Folder)
     return !Tri.IsEmpty() && SaveSurfaceAsset(Mat) && MakeHouses(World,Folder,Mat);
 }
 
+// One repeatable running-bond texture shared by both halves of the school.
+static UMaterial* SchoolBrick(const FString& Folder, bool Verify)
+{
+    const TCHAR* Path=TEXT("/Game/OpenGoffstown/LocalGIS/M_SchoolBrick");
+    if (FPackageName::DoesPackageExist(Path))
+        return LoadObject<UMaterial>(nullptr,TEXT("/Game/OpenGoffstown/LocalGIS/M_SchoolBrick.M_SchoolBrick"));
+    TArray<uint8> Pixels;
+    if (Verify || !FFileHelper::LoadFileToArray(Pixels,*(Folder/TEXT("SchoolBrick.bgra"))) ||
+        Pixels.Num()!=1024*1024*4) return nullptr;
+    auto* Texture=NewSurfaceAsset<UTexture2D>(TEXT("T_SchoolBrick"),true);
+    Texture->Source.Init(1024,1024,1,1,TSF_BGRA8,Pixels.GetData());
+    Texture->SRGB=true;
+    Texture->PostEditChange();
+    if (!SaveSurfaceAsset(Texture)) return nullptr;
+    auto* Mat=NewSurfaceAsset<UMaterial>(TEXT("M_SchoolBrick"),true);
+    auto* Sample=CastChecked<UMaterialExpressionTextureSample>(UMaterialEditingLibrary::CreateMaterialExpression(
+        Mat,UMaterialExpressionTextureSample::StaticClass(),-400,0));
+    Sample->Texture=Texture;
+    auto* Rough=CastChecked<UMaterialExpressionConstant>(UMaterialEditingLibrary::CreateMaterialExpression(
+        Mat,UMaterialExpressionConstant::StaticClass(),-400,300));
+    Rough->R=.87f;
+    if (!UMaterialEditingLibrary::ConnectMaterialProperty(Sample,TEXT(""),MP_BaseColor) ||
+        !UMaterialEditingLibrary::ConnectMaterialProperty(Rough,TEXT(""),MP_Roughness)) return nullptr;
+    Mat->PostEditChange();
+    return SaveSurfaceAsset(Mat) ? Mat : nullptr;
+}
+
 // municipal.py writes little-endian batches with a label, count, collision flag
 // and flat-shaded triangles. Verify the same batches after reloading the map.
 static bool TownMeshes(UWorld* World,const FString& Folder,bool Verify)
@@ -228,6 +259,7 @@ static bool TownMeshes(UWorld* World,const FString& Folder,bool Verify)
         for (TActorIterator<AActor> It(World);It;++It)
             if (auto* Mesh=It->FindComponentByClass<UProceduralMeshComponent>())
                 Existing.Add(It->GetActorLabel(),Mesh);
+    UMaterial* Brick=nullptr;
     int32 Offset=0, Batches=0, Total=0;
     while (Offset<Bytes.Num())
     {
@@ -240,16 +272,21 @@ static bool TownMeshes(UWorld* World,const FString& Folder,bool Verify)
         if (!Count || Count>uint32((Bytes.Num()-Offset)/40) || Collision>1) return false;
         ++Batches;
         Total+=Count;
+        const bool Masonry=Label==TEXT("Mountain View brick");
+        if (Masonry && !Brick) Brick=SchoolBrick(Folder,Verify);
+        UMaterial* Surface=Masonry ? Brick : Material;
+        if (!Surface) return false;
         if (Verify)
         {
             auto* Mesh=Existing.FindRef(Label);
             auto* Section=Mesh ? Mesh->GetProcMeshSection(0) : nullptr;
             if (!Section || Section->ProcIndexBuffer.Num()!=int32(Count*3) ||
-                Section->bEnableCollision!=bool(Collision) || Mesh->GetMaterial(0)!=Material) return false;
+                Section->bEnableCollision!=bool(Collision) || Mesh->GetMaterial(0)!=Surface) return false;
             Offset+=Count*40;
             continue;
         }
         TArray<FVector> V,N;
+        TArray<FVector2D> UV;
         TArray<int32> Indices;
         TArray<FColor> Colors;
         FVector Origin;
@@ -264,6 +301,11 @@ static bool TownMeshes(UWorld* World,const FString& Folder,bool Verify)
             {
                 if (Point.ContainsNaN()) return false;
                 Indices.Add(V.Add(FVector(Point)-Origin));
+                if (Masonry)
+                {
+                    const FVector Along(-Normal.Y,Normal.X,0);
+                    UV.Emplace(FVector::DotProduct(Along,FVector(Point))/320.,-Point.Z/240.);
+                }
                 N.Add(Normal);
                 Colors.Emplace(Bytes[Offset+36],Bytes[Offset+37],Bytes[Offset+38]);
             }
@@ -274,13 +316,17 @@ static bool TownMeshes(UWorld* World,const FString& Folder,bool Verify)
         if (Label.StartsWith(TEXT("Town trees ")) || Label.StartsWith(TEXT("Woodland "))) Actor->Tags.Add(TEXT("PlaceholderTrees"));
         auto* Mesh=NewObject<UProceduralMeshComponent>(Actor,TEXT("MunicipalMesh"));
         if (Label.StartsWith(TEXT("Road ")) || Label.StartsWith(TEXT("Driveway ")) ||
-            Label.StartsWith(TEXT("Unpaved "))) Mesh->SetCastShadow(false);
+            Label.StartsWith(TEXT("Unpaved ")) || Label.StartsWith(TEXT("Parking ")) ||
+            Label.StartsWith(TEXT("GravelParking ")) || Label.StartsWith(TEXT("Sidewalk ")) ||
+            Label.StartsWith(TEXT("Walkway ")) || Label.StartsWith(TEXT("Island edge ")) ||
+            Label.StartsWith(TEXT("Stall paint ")) || Label.StartsWith(TEXT("Access paint ")))
+            Mesh->SetCastShadow(false);
         Actor->AddInstanceComponent(Mesh);
         Actor->SetRootComponent(Mesh);
         Mesh->RegisterComponent();
         Actor->SetActorLocation(Origin);
-        Mesh->CreateMeshSection(0,V,Indices,N,{},Colors,{},Collision!=0);
-        Mesh->SetMaterial(0,Material);
+        Mesh->CreateMeshSection(0,V,Indices,N,UV,Colors,{},Collision!=0);
+        Mesh->SetMaterial(0,Surface);
     }
     UE_LOG(LogTemp,Display,TEXT("Municipal batches %d, triangles %d"),Batches,Total);
     return Batches>0 && (!Verify || Existing.Num()==Batches);
@@ -293,9 +339,14 @@ int32 UAleneTerrainCommandlet::Main(const FString& Params)
     const bool Roads = FParse::Param(*Params,TEXT("Roads"));
     const bool Town = FParse::Param(*Params,TEXT("Town"));
     if (Town && Roads) return 14;
-    const FString Map = Town ? TEXT("/Game/OpenGoffstown/LocalGIS/AleneTown") :
+    FIntPoint Tile(0,0);
+    const bool HasX = FParse::Value(*Params,TEXT("TileX="),Tile.X);
+    const bool HasY = FParse::Value(*Params,TEXT("TileY="),Tile.Y);
+    if (HasX != HasY || (HasX && (!Town || Tile == FIntPoint::ZeroValue))) return 17;
+    const FString Suffix = HasX ? FString::Printf(TEXT("_%d_%d"),Tile.X,Tile.Y) : FString();
+    const FString Map = HasX ? FString(TEXT("/Game/OpenGoffstown/LocalGIS/Tile"))+Suffix : Town ? TEXT("/Game/OpenGoffstown/LocalGIS/AleneTown") :
         Roads ? TEXT("/Game/OpenGoffstown/Maps/AleneHomes") : TEXT("/Game/OpenGoffstown/Maps/AleneLane");
-    const FString Path = FPaths::ProjectDir() / TEXT("../../gis/processed/alene-lane/AleneLane.png");
+    const FString Path = FPaths::ProjectDir() / TEXT("../../gis/processed") / (HasX ? FString(TEXT("Tile"))+Suffix : FString(TEXT("alene-lane"))) / TEXT("AleneLane.png");
     auto Png = FModuleManager::LoadModuleChecked<IImageWrapperModule>("ImageWrapper").CreateImageWrapper(EImageFormat::PNG);
     TArray64<uint8> Bytes, Pixels;
     if (!FFileHelper::LoadFileToArray(Bytes, *Path) || !Png->SetCompressed(Bytes.GetData(), Bytes.Num())
@@ -343,8 +394,8 @@ int32 UAleneTerrainCommandlet::Main(const FString& Params)
         }
         for (TActorIterator<ALandscape> It(World); It; ++It)
         {
-            if ((Roads || Town) && (!It->LandscapeMaterial || It->LandscapeMaterial->GetName() != TEXT("GroundCover")
-                || !LoadObject<UTexture2D>(nullptr,Town ? TEXT("/Game/OpenGoffstown/LocalGIS/GroundColor.GroundColor") :
+            if ((Roads || Town) && (!It->LandscapeMaterial || It->LandscapeMaterial->GetName() != FString(TEXT("GroundCover"))+Suffix
+                || !LoadObject<UTexture2D>(nullptr,Town ? *FString::Printf(TEXT("/Game/OpenGoffstown/LocalGIS/GroundColor%s.GroundColor%s"),*Suffix,*Suffix) :
                    TEXT("/Game/OpenGoffstown/Environment/Terrain/GroundColor.GroundColor")))) return 11;
             int32 Checks = 0;
             for (int32 Y = -500; Y <= 500; Y += 25)
@@ -368,7 +419,7 @@ int32 UAleneTerrainCommandlet::Main(const FString& Params)
         UE_LOG(LogTemp, Error, TEXT("Refusing to overwrite %s"), *Map);
         return 5;
     }
-    UWorld* World = UEditorLoadingAndSavingUtils::NewMapFromTemplate(TEXT("/Engine/Maps/Templates/Template_Default"), false);
+    UWorld* World = HasX ? UEditorLoadingAndSavingUtils::NewBlankMap(false) : UEditorLoadingAndSavingUtils::NewMapFromTemplate(TEXT("/Engine/Maps/Templates/Template_Default"), false);
     if (!World) return 6;
     for (TActorIterator<AStaticMeshActor> It(World); It; ++It) World->DestroyActor(*It);
     for (TActorIterator<APlayerStart> It(World); It; ++It) World->DestroyActor(*It);
@@ -377,12 +428,12 @@ int32 UAleneTerrainCommandlet::Main(const FString& Params)
     Land->SetActorScale3D(FVector(100));
     TMap<FGuid,TArray<FLandscapeImportLayerInfo>> Layers;
     Layers.Add(FGuid());
-    if ((Roads || Town) && !MakeGround(Land,FPaths::GetPath(Path),Town)) return 12;
+    if ((Roads || Town) && !MakeGround(Land,FPaths::GetPath(Path),Town,Suffix,Tile)) return 12;
     Land->Import(FGuid::NewGuid(),0,0,Side-1,Side-1,2,63,Heights,nullptr,Layers,ELandscapeImportAlphamapType::Additive,{});
     Land->PostEditChange();
     // Building 6040 driveway, looking toward Alene Lane.
     const FVector Start = Town ? FVector(7100,4500,Z(71,45)+150) : FVector(-4400,-27400,Z(-44,-274)+150);
-    World->SpawnActor<APlayerStart>(Start,FRotator(0,Town ? -175 : 75,0));
+    if (!HasX) World->SpawnActor<APlayerStart>(Start,FRotator(0,Town ? -175 : 75,0));
     if (Roads && !MakeRoad(World,FPaths::GetPath(Path))) return 10;
     if (Town && !TownMeshes(World,FPaths::GetPath(Path),false)) return 16;
     return UEditorLoadingAndSavingUtils::SaveMap(World,Map) ? 0 : 7;

@@ -59,10 +59,14 @@ public:
     virtual void PawnClientRestart() override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     UInventoryComponent* GetInventory() const { return Inventory; }
+    bool IsDowned() const { return bDowned; }
     // Set by the server while this walker rides in a car.
     TWeakObjectPtr<AGoffCar> Ride;
     // The loose item under the crosshair, if one is within reach.
     class APickup* FocusedPickup() const;
+    // The placed ladder under the crosshair, if one is within reach.
+    class AGoffLadder* FocusedLadder() const;
+    bool IsClimbing() const { return Climbing != nullptr; }
     // Server: a punch or swing from another player. Throws this player back and down for a moment.
     void Knock(const FVector& Direction,float Damage);
     // Re-applies the run/walk preference (after it is changed in Settings).
@@ -94,6 +98,12 @@ public:
     UFUNCTION(Client,Reliable) void ClientBikeLaunch(FVector Velocity);
     void HoldUse(float Seconds) { NextUse = GetWorld()->GetTimeSeconds() + Seconds; }
 private:
+    UPROPERTY(ReplicatedUsing=ApplyClimb) TObjectPtr<class AGoffLadder> Climbing;
+    UFUNCTION() void ApplyClimb();
+    bool bWasClimbing = false;
+    void PlaceLadder();
+    void StartClimb(AGoffLadder* Ladder);
+    void StopClimb(FVector Where);
     UPROPERTY(ReplicatedUsing=ApplyDowned) bool bDowned = false;
     UPROPERTY(ReplicatedUsing=ApplySeated) bool bSeated = false;
     UFUNCTION() void ApplySeated();
@@ -150,6 +160,7 @@ private:
     void RefreshHeld();
     void ApplyView();
     void ResolveStrike();
+    void TickBlower(float Delta);
     void Strike(const FHitResult& Hit, float Damage, const FVector& Direction);
 
     UFUNCTION(Server,Reliable) void ServerRun(bool Running);
@@ -160,6 +171,7 @@ private:
     float SentGas = 0, SentBrake = 0, SentSteer = 0; bool bSentHand = false; double SentAt = 0;
 
     UFUNCTION(Server,Reliable) void ServerSelect(int32 Slot);
+    UFUNCTION(Server,Reliable) void ServerDrop();
     UFUNCTION(Server,Reliable) void ServerPrimary();
     UFUNCTION(Server,Reliable) void ServerSetSkin(uint8 Value);
     UFUNCTION(NetMulticast,Reliable) void MulticastSwing(float Length, bool bTool);

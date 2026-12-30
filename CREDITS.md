@@ -5,6 +5,9 @@ repository (it is git-ignored). It is included in packaged game builds under eac
 
 | Asset | Source | License | Obligation |
 |---|---|---|---|
+| Face Layers Blender Add-on 3d Model motorcycle by Split Studios | Fab | [CC BY](https://creativecommons.org/licenses/by/4.0/) | Split into a body and two wheels, rescaled to real size, and built an Unreal material from its textures. |
+| False Bear by Cherryvania | Fab | [CC BY](https://creativecommons.org/licenses/by/4.0/) | Added a looping walk to the existing rig and built an Unreal material from its textures. |
+| Metal Ladder (Mid) by Quixel Megascans | Fab | Fab Standard License | Ship only inside the built game, never as loose files |
 | Classic M4 by SpatialNeglect | Fab, Classic M4 | [CC BY](https://creativecommons.org/licenses/by/4.0/) | Combined the mesh parts and adapted materials and normal maps for Unreal. |
 | Wood Utility Poles | Fab | CC-BY 4.0 | Credit the author in-game and here (author: Eleanie) |
 | 025_Grass (turf texture) | Fab, by NoblesseOblige-No.1 | CC-BY 4.0 | Credit the author in-game and here |
@@ -13,7 +16,9 @@ repository (it is git-ignored). It is included in packaged game builds under eac
 | DZ Sample Trees | Fab | Fab Standard License | Ship only inside the built game, never as loose files |
 | Forest Mulch (mulch bed texture) | Fab, Quixel Megascans | Fab Standard License | Ship only inside the built game, never as loose files |
 
-Map data: Town of Goffstown GIS and NH GIS layers. House appearance references are private and not redistributed.
+Map data comes from the Town of Goffstown GIS, NH GIS layers and USGS 3DEP elevation data. House appearance references are private and not redistributed.
+
+The leaf blower uses the project?s private model, prepared for the game with a separate color texture. Distribution is limited to the packaged game.
 
 ## Vehicles
 

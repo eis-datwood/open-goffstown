@@ -18,7 +18,7 @@ namespace GoffSettings
     }
 
     // Actions whose key the player can change.
-    enum class EBind : uint8 { Forward, Back, Left, Right, Run, Crouch, Jump, Primary, Use, View, InvertLook, Skin, Leave, Lights, Flip, Home, Players, PlayersPad, Count };
+    enum class EBind : uint8 { Forward, Back, Left, Right, Run, Crouch, Jump, Primary, Use, View, InvertLook, Skin, Leave, Lights, Flip, Home, Players, PlayersPad, Drop, DropPad, Count };
     FKey Key(EBind Action);
     FText Label(EBind Action);
     // Binds a key. If another action already has it, the two swap keys.

@@ -32,7 +32,9 @@ namespace GoffSettings
                 {TEXT("Leave"),TEXT("Leave car"),EKeys::F},        {TEXT("Lights"),TEXT("Car lights"),EKeys::H},
                 {TEXT("Flip"),TEXT("Flip car upright"),EKeys::R},  {TEXT("Home"),TEXT("Return car home"),EKeys::T},
                 {TEXT("Players"),TEXT("Player list (hold)"),EKeys::Tab},
-                {TEXT("PlayersPad"),TEXT("Player list, controller (hold)"),EKeys::Gamepad_Special_Left}};
+                {TEXT("PlayersPad"),TEXT("Player list, controller (hold)"),EKeys::Gamepad_Special_Left},
+                {TEXT("Drop"),TEXT("Drop held item"),EKeys::E},
+                {TEXT("DropPad"),TEXT("Drop held item, controller"),EKeys::Gamepad_RightThumbstick}};
             return Table[(int32)A];
         }
         TArray<FKey>& Keys()

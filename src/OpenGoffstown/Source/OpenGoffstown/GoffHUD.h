@@ -22,6 +22,10 @@ private:
     bool bBackgroundBudget = false;
     void BackgroundBudget(bool Enable);
     void BeginChat();
+    void BeginSlash();   // opens the chat box with a slash typed, ready for a command
+    TArray<FString> ChatHistory;   // what this player has sent, oldest first
+    int32 HistoryAt = 0;
+    FString HistoryDraft;
     void CloseChat();
     TSharedPtr<class SWidget> ChatBox;
     TWeakPtr<class SEditableTextBox> ChatInput;
@@ -31,6 +35,8 @@ private:
     double NextChat = 0;
     UFUNCTION(Server,Reliable) void ServerChat(const FString& Body);
     UFUNCTION(Client,Reliable) void ClientChat(const FString& Line);
+public:
+    void Say(const FString& Line) { ClientChat(Line); }
 };
 
 // Hotbar, crosshair and the label for whatever the crosshair is on.
@@ -47,5 +53,5 @@ private:
     void DrawEventScoreboard();
     void DrawMapAndChat();
     void DrawPlayerList();
-    UPROPERTY(Transient) TObjectPtr<UTexture2D> TownMap;
+    UPROPERTY(Transient) TMap<FIntPoint,TObjectPtr<UTexture2D>> TownSheets;
 };

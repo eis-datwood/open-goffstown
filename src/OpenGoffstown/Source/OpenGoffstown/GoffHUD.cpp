@@ -1,4 +1,5 @@
 #include "GoffHUD.h"
+#include "Misc/FileHelper.h"
 #include "Misc/App.h"
 #include "Engine/UserInterfaceSettings.h"
 #include "GameFramework/GameStateBase.h"
@@ -64,12 +65,49 @@ void AGoffHUD::DrawEventScoreboard()
         DrawText(Text,FLinearColor::White,X-Width*.5f,Y-Height*.5f,Font,Scale);
     };
     const FLinearColor Panel(.012f,.018f,.032f,.94f);
+    if (!State->CountTitle.IsEmpty())
+    {
+        // 3, 2, 1: each number fades in and back out over its second, under the name of the event.
+        const double Elapsed = State->GetServerWorldTimeSeconds() - State->CountStart;
+        const int32 Number = FMath::Clamp(FMath::CeilToInt(AGoffEvents::CountSeconds - Elapsed),1,3);
+        const float Beat = FMath::Frac(AGoffEvents::CountSeconds - Elapsed);
+        const float Fade = FMath::Sin(PI*(1.f - (Beat == 0.f ? 1.f : Beat)));
+        const FString Name = State->CountTitle.ToUpper() + TEXT(" IS STARTING");
+        const float Alpha = FMath::Clamp(FMath::Sqrt(FMath::Max(Fade,0.f)),0.f,1.f);
+        DrawRect(FLinearColor(0,0,0,.5f),0,0,Canvas->SizeX,Canvas->SizeY);
+        float W,H;
+        GetTextSize(Name,W,H,Font,1.8f);
+        DrawRect(FLinearColor(0,0,0,.92f),Mid-W*.5f-24,Canvas->SizeY*.25f-10,W+48,H+20);
+        DrawText(Name,FLinearColor::White,Mid-W*.5f,Canvas->SizeY*.25f,Font,1.8f);
+        const FString Digit = FString::FromInt(Number);
+        GetTextSize(Digit,W,H,Font,10.f);
+        const float X = Mid-W*.5f, Y = Canvas->SizeY*.5f-H*.5f;
+        for (const FVector2D& Off : {FVector2D(-6,0),FVector2D(6,0),FVector2D(0,-6),FVector2D(0,6),FVector2D(6,6),FVector2D(-6,-6)})
+            DrawText(Digit,FLinearColor(0,0,0,Alpha),X+Off.X,Y+Off.Y,Font,10.f);
+        DrawText(Digit,FLinearColor(1,.9f,.45f,Alpha),X,Y,Font,10.f);
+        return;
+    }
     if (!State->Active())
     {
         if (!State->Result.IsEmpty() && State->GetServerWorldTimeSeconds()<State->ResultUntil)
         {
             DrawRect(Panel,Mid-200,16,400,46);
             Center(State->Result,Mid,39,1.2f);
+        }
+        return;
+    }
+    if (State->EventId==TEXT("Midnight"))
+    {
+        const APawn* Me = GetOwningPawn();
+        DrawRect(Panel,Mid-210,14,420,58);
+        Center(TEXT("MIDNIGHT MISSION TO MOUNTAINVIEW"),Mid,31,1.f);
+        if (Me)
+        {
+            const FVector To = State->Destination - Me->GetActorLocation();
+            // Bearing in the map's frame: +X is east, -Y is north.
+            const float Bearing = FMath::Fmod(FMath::RadiansToDegrees(FMath::Atan2(To.X,-To.Y)) + 360.f,360.f);
+            static const TCHAR* Points[] = {TEXT("N"),TEXT("NE"),TEXT("E"),TEXT("SE"),TEXT("S"),TEXT("SW"),TEXT("W"),TEXT("NW")};
+            Center(FString::Printf(TEXT("Mountainview %d m %s     Caught %d"),FMath::RoundToInt(To.Size2D()/100.f),Points[FMath::RoundToInt(Bearing/45.f)%8],State->Catches),Mid,56,1.f);
         }
         return;
     }
@@ -191,7 +229,7 @@ void AGoffHUD::DrawHUD()
 
     if (auto* Events = GetWorld()->GetGameState<AGoffEvents>())
     {
-        if (Events->Active())
+        if (Events->Locked())
         {
             if (Walker->EventTeam) DrawRect(FLinearColor::White,W/2-2,H/2-2,4,4);
             return;
@@ -206,6 +244,22 @@ void AGoffHUD::DrawHUD()
         GetTextSize(Text,TW,TH,Font);
         DrawRect(FLinearColor(0,0,0,.55f),W/2-TW/2-8,H/2+22,TW+16,TH+8);
         DrawText(Text,FLinearColor(1,.9,.55f),W/2-TW/2,H/2+26,Font);
+    }
+
+    {
+        const bool bHoldingLadder = Walker->GetInventory()->GetHeldId() == TEXT("ladder");
+        FString Hint;
+        if (Walker->IsClimbing()) Hint = TEXT("W / S: climb   Right click: let go");
+        else if (Walker->FocusedLadder()) Hint = bHoldingLadder || Walker->GetInventory()->GetHeldId().IsNone() ? TEXT("Right click: climb   Left click: pick up ladder") : TEXT("Right click: climb ladder");
+        else if (Walker->GetInventory()->GetHeldId() == TEXT("blower")) Hint = TEXT("Left click: blower on / off   E: drop");
+        else if (bHoldingLadder) Hint = TEXT("Left click: lean the ladder where you aim   E: drop");
+        if (!Hint.IsEmpty())
+        {
+            float TW, TH;
+            GetTextSize(Hint,TW,TH,Font);
+            DrawRect(FLinearColor(0,0,0,.55f),W/2-TW/2-8,H/2+54,TW+16,TH+8);
+            DrawText(Hint,FLinearColor(1,.9,.55f),W/2-TW/2,H/2+58,Font);
+        }
     }
 
     // Hotbar.
@@ -229,10 +283,18 @@ void AGoffHUD::DrawHUD()
         TArray<FItemPart> Parts;
         ItemParts(Stack.Id,Parts);
         double Top = 1;
-        for (const FItemPart& P : Parts) Top = FMath::Max(Top,P.Place.Z + P.Size.Z/2);
+        for (const FItemPart& P : Parts) if (P.Shape != 4) Top = FMath::Max(Top,P.Place.Z + P.Size.Z/2);
         const float Scale = 46.f/Top;
         for (const FItemPart& P : Parts)
         {
+            if (P.Shape == 4)   // leaf blower: a black nozzle, a yellow motor and a handle
+            {
+                const float Mid = Y + Size/2;
+                DrawRect(FLinearColor(.06f,.06f,.07f,1),X+4,Mid-4,24,9);
+                DrawRect(FLinearColor(.95f,.7f,0,1),X+27,Mid-8,15,17);
+                DrawRect(FLinearColor(.06f,.06f,.07f,1),X+31,Mid-13,10,5);
+                continue;
+            }
             const float Wd = FMath::Max(2.f,P.Size.X*Scale), Ht = FMath::Max(2.f,P.Size.Z*Scale);
             DrawRect(FLinearColor::FromSRGBColor(FColor::FromHex(P.Hex)),X+Size/2-Wd/2,Y+Size-8-(P.Place.Z*Scale+Ht/2),Wd,Ht);
         }
@@ -259,6 +321,7 @@ void AGoffController::SetupInputComponent()
 {
     Super::SetupInputComponent();
     InputComponent->BindKey(EKeys::Enter,IE_Pressed,this,&AGoffController::BeginChat);
+    InputComponent->BindKey(EKeys::Slash,IE_Pressed,this,&AGoffController::BeginSlash);
 }
 
 namespace
@@ -266,6 +329,7 @@ namespace
     const FString TreeCommand = TEXT("/treecollision");
     const FString TreeAlias = TEXT("/treecollison");
     const FString Usage = TEXT("/treecollision on | off");
+    const FString TimeUsage = TEXT("Usage   /timeset 2100  (24 hour time: 0000 to 2359)");
 }
 
 void AGoffController::UpdateHint(const FText& Text)
@@ -275,7 +339,9 @@ void AGoffController::UpdateHint(const FText& Text)
     FString Hint = TEXT("SESSION     Enter to send     / commands     Esc to close");
     if (Typed.StartsWith(TEXT("/")))
     {
-        Hint = TEXT("Unknown command    ") + Usage;
+        Hint = TEXT("Unknown command    ") + Usage + TEXT("    /timeset 2100");
+        if (Typed.StartsWith(TEXT("/time"))) { Completion = TEXT("/timeset "); Hint = TEXT("/timeset 2100  (24 hour time)    Tab to complete"); }
+        else
         if (TreeCommand.StartsWith(Typed) || TreeAlias.StartsWith(Typed))
         {
             Completion = TreeCommand + TEXT(" ");
@@ -299,6 +365,23 @@ void AGoffController::UpdateHint(const FText& Text)
     ChatHint = FText::FromString(Hint);
 }
 
+void AGoffController::BeginSlash()
+{
+    if (IsTyping()) return;
+    BeginChat();
+    if (!IsTyping()) return;
+    // The key press may also arrive as a typed character: only add the slash if the box is still empty.
+    GetWorldTimerManager().SetTimerForNextTick([Weak=TWeakObjectPtr<AGoffController>(this)]
+    {
+        if (!Weak.IsValid()) return;
+        if (auto Input=Weak->ChatInput.Pin(); Input && Input->GetText().IsEmpty())
+        {
+            Input->SetText(FText::FromString(TEXT("/")));
+            Input->GoTo(ETextLocation::EndOfDocument);
+        }
+    });
+}
+
 void AGoffController::BeginChat()
 {
     auto* GI = Cast<UGoffGameInstance>(GetGameInstance());
@@ -306,6 +389,8 @@ void AGoffController::BeginChat()
     if (!View || !GI || GI->IsMenuOpen() || IsTyping() || !IsLocalController()) return;
     if (auto* Walker=Cast<AWalker>(GetPawn())) Walker->ReleaseScope();
     UpdateHint(FText::GetEmpty());
+    HistoryAt = ChatHistory.Num();
+    HistoryDraft.Reset();
     TSharedPtr<SEditableTextBox> Edit;
     ChatBox = SNew(SBox).HAlign(HAlign_Left).VAlign(VAlign_Bottom).Padding(24,96)
     [
@@ -336,6 +421,17 @@ void AGoffController::BeginChat()
                     }
                     return FReply::Handled();
                 }
+                if (Key.GetKey()==EKeys::Up || Key.GetKey()==EKeys::Down)
+                {
+                    // Up and down walk through what was sent before. Down past the newest returns the unsent text.
+                    auto Input=ChatInput.Pin();
+                    if (!Input || ChatHistory.IsEmpty()) return FReply::Handled();
+                    if (HistoryAt==ChatHistory.Num()) HistoryDraft=Input->GetText().ToString();
+                    HistoryAt=FMath::Clamp(HistoryAt+(Key.GetKey()==EKeys::Up ? -1 : 1),0,ChatHistory.Num());
+                    Input->SetText(FText::FromString(HistoryAt==ChatHistory.Num() ? HistoryDraft : ChatHistory[HistoryAt]));
+                    Input->GoTo(ETextLocation::EndOfDocument);
+                    return FReply::Handled();
+                }
                 if (Key.GetKey()!=EKeys::Escape) return FReply::Unhandled();
                 CloseChat();
                 return FReply::Handled();
@@ -343,7 +439,16 @@ void AGoffController::BeginChat()
             .OnTextCommitted_Lambda([Weak=TWeakObjectPtr<AGoffController>(this)](const FText& Text,ETextCommit::Type Reason)
             {
                 if (!Weak.IsValid() || !Weak->IsTyping()) return;
-                if (Reason==ETextCommit::OnEnter) Weak->ServerChat(Text.ToString().Left(160));
+                if (Reason==ETextCommit::OnEnter)
+                {
+                    const FString Sent=Text.ToString().Left(160);
+                    if (!Sent.TrimStartAndEnd().IsEmpty() && (Weak->ChatHistory.IsEmpty() || Weak->ChatHistory.Last()!=Sent))
+                    {
+                        Weak->ChatHistory.Add(Sent);
+                        if (Weak->ChatHistory.Num()>50) Weak->ChatHistory.RemoveAt(0);
+                    }
+                    Weak->ServerChat(Sent);
+                }
                 Weak->CloseChat();
             })
         ]
@@ -418,6 +523,20 @@ void AGoffController::ServerChat_Implementation(const FString& Body)
     {
         TArray<FString> Words;
         Message.ToLower().ParseIntoArrayWS(Words);
+        if (Words.Num() && Words[0] == TEXT("/timeset"))
+        {
+            if (!IsLocalController()) { ClientChat(TEXT("Only the host can set the time.")); return; }
+            FString Digits;
+            if (Words.Num() == 2) for (TCHAR C : Words[1]) if (FChar::IsDigit(C)) Digits.AppendChar(C); else if (C != ':') { Digits.Reset(); break; }
+            const int32 Number = Digits.IsEmpty() || Digits.Len() > 4 ? -1 : FCString::Atoi(*Digits);
+            const int32 Hour = Digits.Len() <= 2 ? Number : Number/100, Minute = Digits.Len() <= 2 ? 0 : Number%100;
+            auto* Clock = GetWorld()->GetGameState<AGoffEvents>();
+            if (Number < 0 || Hour > 23 || Minute > 59 || !Clock) { ClientChat(TimeUsage); return; }
+            Clock->SetClock(Hour + Minute/60.f);
+            for (auto It=GetWorld()->GetPlayerControllerIterator(); It; ++It)
+                if (auto* Target=Cast<AGoffController>(It->Get())) Target->ClientChat(FString::Printf(TEXT("The time is %02d:%02d"),Hour,Minute));
+            return;
+        }
         if (Words.Num()!=2 || (Words[0]!=TreeCommand && Words[0]!=TreeAlias) ||
             (Words[1]!=TEXT("on") && Words[1]!=TEXT("off")))
         {
@@ -516,33 +635,63 @@ void AGoffHUD::DrawMapAndChat()
     }
     if (!PC->IsTyping()) DrawText(TEXT("[Enter]  Chat"),FLinearColor::White,24,H-110,Font,ChatScale);
     if (!GetWorld()->GetMapName().Contains(TEXT("AleneTown"))) return;
-    if (!TownMap)
-    {
-        static const uint16 Runs[][4] = {
-#include "Minimap.inc"
-        };
-        const FColor Palette[]={FColor(28,64,62),FColor(86,120,122),FColor(211,226,220),FColor(199,158,108)};
-        TArray<FColor> Pixels;
-        Pixels.Init(Palette[0],504*504);
-        for (const auto& Run:Runs)
-            for (int X=Run[1]; X<Run[2]; ++X) Pixels[Run[0]*504+X]=Palette[Run[3]];
-        TownMap=UTexture2D::CreateTransient(504,504,PF_B8G8R8A8);
-        auto& Data=TownMap->GetPlatformData()->Mips[0].BulkData;
-        FMemory::Memcpy(Data.Lock(LOCK_READ_WRITE),Pixels.GetData(),Pixels.Num()*sizeof(FColor));
-        Data.Unlock();
-        TownMap->UpdateResource();
-    }
     const FVector2D Position=GI->bMovingMap ? GI->MapPreview : GoffSettings::MapPosition;
     const float Size=GoffSettings::MapSize(H);
     const float X=24+Position.X*(W-Size-48), Top=24+Position.Y*(H-Size-48);
     const AActor* Anchor=Pawn->GetAttachParentActor() ? Pawn->GetAttachParentActor() : Pawn;
     const FVector Location=Anchor->GetActorLocation();
     constexpr double Span=42000;
-    const double U=FMath::Clamp(.5+(Location.X-Span/2)/100800,0.,1.-Span/100800);
-    const double V=FMath::Clamp(.5+(Location.Y-Span/2)/100800,0.,1.-Span/100800);
+    constexpr double Edge=100800;
+    const FVector2D Origin(Location.X-Span/2,Location.Y-Span/2);
+    const FIntPoint First(FMath::FloorToInt(Origin.X/Edge+.5),FMath::FloorToInt(Origin.Y/Edge+.5));
+    const FIntPoint Last(FMath::FloorToInt((Origin.X+Span)/Edge+.5),FMath::FloorToInt((Origin.Y+Span)/Edge+.5));
+    for (auto It=TownSheets.CreateIterator(); It; ++It)
+        if (It.Key().X<First.X || It.Key().X>Last.X || It.Key().Y<First.Y || It.Key().Y>Last.Y)
+            It.RemoveCurrent();
     DrawRect(FLinearColor(.01,.02,.04,.92),X-4,Top-4,Size+8,Size+8);
-    DrawTexture(TownMap,X,Top,Size,Size,U,V,Span/100800,Span/100800);
-    auto Point=[&](FVector P){return FVector2D(X+Size*((.5-U)*100800+P.X)/Span,Top+Size*((.5-V)*100800+P.Y)/Span);};
+    auto Point=[&](FVector P){return FVector2D(X+Size*(P.X-Origin.X)/Span,Top+Size*(P.Y-Origin.Y)/Span);};
+    for (int32 I=First.X; I<=Last.X; ++I)
+    for (int32 J=First.Y; J<=Last.Y; ++J)
+    {
+        const FIntPoint Cell(I,J);
+        if (!TownSheets.Contains(Cell))
+        {
+            auto& Sheet=TownSheets.Add(Cell,nullptr);
+            const FColor Palette[]={FColor(28,64,62),FColor(86,120,122),FColor(211,226,220),FColor(199,158,108)};
+            TArray<FColor> Pixels;
+            Pixels.Init(Palette[0],504*504);
+            if (Cell==FIntPoint::ZeroValue)
+            {
+                static const uint16 Runs[][4] = {
+#include "Minimap.inc"
+                };
+                for (const auto& Run:Runs)
+                    for (int K=Run[1]; K<Run[2]; ++K) Pixels[Run[0]*504+K]=Palette[Run[3]];
+            }
+            else
+            {
+                TArray<uint8> Indices;
+                const FString File=FPaths::ProjectContentDir()/TEXT("OpenGoffstown/LocalGIS/Atlas")/
+                    FString::Printf(TEXT("Tile_%d_%d.bin"),I,J);
+                if (!FFileHelper::LoadFileToArray(Indices,*File) || Indices.Num()!=Pixels.Num()) continue;
+                for (int K=0; K<Pixels.Num(); ++K) Pixels[K]=Palette[Indices[K]&3];
+            }
+            Sheet=UTexture2D::CreateTransient(504,504,PF_B8G8R8A8);
+            auto& Data=Sheet->GetPlatformData()->Mips[0].BulkData;
+            FMemory::Memcpy(Data.Lock(LOCK_READ_WRITE),Pixels.GetData(),Pixels.Num()*sizeof(FColor));
+            Data.Unlock();
+            Sheet->UpdateResource();
+        }
+        if (auto* Sheet=TownSheets.FindRef(Cell).Get())
+        {
+            const FVector2D Corner((I-.5)*Edge,(J-.5)*Edge);
+            const FVector2D A=Corner.ComponentMax(Origin);
+            const FVector2D B=(Corner+FVector2D(Edge,Edge)).ComponentMin(Origin+FVector2D(Span,Span));
+            const FVector2D UV=(A-Corner)/Edge, Extent=B-A;
+            DrawTexture(Sheet,X+Size*(A.X-Origin.X)/Span,Top+Size*(A.Y-Origin.Y)/Span,
+                Size*Extent.X/Span,Size*Extent.Y/Span,UV.X,UV.Y,Extent.X/Edge,Extent.Y/Edge);
+        }
+    }
     for (TActorIterator<AWalker> It(GetWorld());It;++It)
     {
         if (*It==Pawn || !It->GetPlayerState() || It->GetAttachParentActor()==Anchor) continue;
