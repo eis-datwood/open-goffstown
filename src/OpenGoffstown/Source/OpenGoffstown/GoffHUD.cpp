@@ -1,4 +1,5 @@
 #include "GoffHUD.h"
+#include "Misc/FileHelper.h"
 #include "Misc/App.h"
 #include "Engine/UserInterfaceSettings.h"
 #include "GameFramework/GameStateBase.h"
@@ -634,33 +635,63 @@ void AGoffHUD::DrawMapAndChat()
     }
     if (!PC->IsTyping()) DrawText(TEXT("[Enter]  Chat"),FLinearColor::White,24,H-110,Font,ChatScale);
     if (!GetWorld()->GetMapName().Contains(TEXT("AleneTown"))) return;
-    if (!TownMap)
-    {
-        static const uint16 Runs[][4] = {
-#include "Minimap.inc"
-        };
-        const FColor Palette[]={FColor(28,64,62),FColor(86,120,122),FColor(211,226,220),FColor(199,158,108)};
-        TArray<FColor> Pixels;
-        Pixels.Init(Palette[0],504*504);
-        for (const auto& Run:Runs)
-            for (int X=Run[1]; X<Run[2]; ++X) Pixels[Run[0]*504+X]=Palette[Run[3]];
-        TownMap=UTexture2D::CreateTransient(504,504,PF_B8G8R8A8);
-        auto& Data=TownMap->GetPlatformData()->Mips[0].BulkData;
-        FMemory::Memcpy(Data.Lock(LOCK_READ_WRITE),Pixels.GetData(),Pixels.Num()*sizeof(FColor));
-        Data.Unlock();
-        TownMap->UpdateResource();
-    }
     const FVector2D Position=GI->bMovingMap ? GI->MapPreview : GoffSettings::MapPosition;
     const float Size=GoffSettings::MapSize(H);
     const float X=24+Position.X*(W-Size-48), Top=24+Position.Y*(H-Size-48);
     const AActor* Anchor=Pawn->GetAttachParentActor() ? Pawn->GetAttachParentActor() : Pawn;
     const FVector Location=Anchor->GetActorLocation();
     constexpr double Span=42000;
-    const double U=FMath::Clamp(.5+(Location.X-Span/2)/100800,0.,1.-Span/100800);
-    const double V=FMath::Clamp(.5+(Location.Y-Span/2)/100800,0.,1.-Span/100800);
+    constexpr double Edge=100800;
+    const FVector2D Origin(Location.X-Span/2,Location.Y-Span/2);
+    const FIntPoint First(FMath::FloorToInt(Origin.X/Edge+.5),FMath::FloorToInt(Origin.Y/Edge+.5));
+    const FIntPoint Last(FMath::FloorToInt((Origin.X+Span)/Edge+.5),FMath::FloorToInt((Origin.Y+Span)/Edge+.5));
+    for (auto It=TownSheets.CreateIterator(); It; ++It)
+        if (It.Key().X<First.X || It.Key().X>Last.X || It.Key().Y<First.Y || It.Key().Y>Last.Y)
+            It.RemoveCurrent();
     DrawRect(FLinearColor(.01,.02,.04,.92),X-4,Top-4,Size+8,Size+8);
-    DrawTexture(TownMap,X,Top,Size,Size,U,V,Span/100800,Span/100800);
-    auto Point=[&](FVector P){return FVector2D(X+Size*((.5-U)*100800+P.X)/Span,Top+Size*((.5-V)*100800+P.Y)/Span);};
+    auto Point=[&](FVector P){return FVector2D(X+Size*(P.X-Origin.X)/Span,Top+Size*(P.Y-Origin.Y)/Span);};
+    for (int32 I=First.X; I<=Last.X; ++I)
+    for (int32 J=First.Y; J<=Last.Y; ++J)
+    {
+        const FIntPoint Cell(I,J);
+        if (!TownSheets.Contains(Cell))
+        {
+            auto& Sheet=TownSheets.Add(Cell,nullptr);
+            const FColor Palette[]={FColor(28,64,62),FColor(86,120,122),FColor(211,226,220),FColor(199,158,108)};
+            TArray<FColor> Pixels;
+            Pixels.Init(Palette[0],504*504);
+            if (Cell==FIntPoint::ZeroValue)
+            {
+                static const uint16 Runs[][4] = {
+#include "Minimap.inc"
+                };
+                for (const auto& Run:Runs)
+                    for (int K=Run[1]; K<Run[2]; ++K) Pixels[Run[0]*504+K]=Palette[Run[3]];
+            }
+            else
+            {
+                TArray<uint8> Indices;
+                const FString File=FPaths::ProjectContentDir()/TEXT("OpenGoffstown/LocalGIS/Atlas")/
+                    FString::Printf(TEXT("Tile_%d_%d.bin"),I,J);
+                if (!FFileHelper::LoadFileToArray(Indices,*File) || Indices.Num()!=Pixels.Num()) continue;
+                for (int K=0; K<Pixels.Num(); ++K) Pixels[K]=Palette[Indices[K]&3];
+            }
+            Sheet=UTexture2D::CreateTransient(504,504,PF_B8G8R8A8);
+            auto& Data=Sheet->GetPlatformData()->Mips[0].BulkData;
+            FMemory::Memcpy(Data.Lock(LOCK_READ_WRITE),Pixels.GetData(),Pixels.Num()*sizeof(FColor));
+            Data.Unlock();
+            Sheet->UpdateResource();
+        }
+        if (auto* Sheet=TownSheets.FindRef(Cell).Get())
+        {
+            const FVector2D Corner((I-.5)*Edge,(J-.5)*Edge);
+            const FVector2D A=Corner.ComponentMax(Origin);
+            const FVector2D B=(Corner+FVector2D(Edge,Edge)).ComponentMin(Origin+FVector2D(Span,Span));
+            const FVector2D UV=(A-Corner)/Edge, Extent=B-A;
+            DrawTexture(Sheet,X+Size*(A.X-Origin.X)/Span,Top+Size*(A.Y-Origin.Y)/Span,
+                Size*Extent.X/Span,Size*Extent.Y/Span,UV.X,UV.Y,Extent.X/Edge,Extent.Y/Edge);
+        }
+    }
     for (TActorIterator<AWalker> It(GetWorld());It;++It)
     {
         if (*It==Pawn || !It->GetPlayerState() || It->GetAttachParentActor()==Anchor) continue;

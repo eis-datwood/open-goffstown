@@ -1,4 +1,9 @@
 #include "MapFeatures.h"
+#include "Engine/LevelStreamingDynamic.h"
+#include "Components/HierarchicalInstancedStaticMeshComponent.h"
+#include "Misc/FileHelper.h"
+#include "GameFramework/PlayerController.h"
+#include "Misc/PackageName.h"
 #include "Landscaping.h"
 #include "GoffSettings.h"
 #include "EngineUtils.h"
@@ -133,6 +138,27 @@ void AMapBoundary::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLife
 void AMapBoundary::BeginPlay()
 {
     Super::BeginPlay();
+    if (GetWorld()->GetMapName().EndsWith(TEXT("AleneTown")))
+    {
+        TArray<FString> Cells;
+        FFileHelper::LoadFileToStringArray(Cells,*(FPaths::ProjectContentDir()/TEXT("OpenGoffstown/LocalGIS/Atlas/tiles.csv")));
+        for (const FString& Row : Cells)
+        {
+            FString X,Y;
+            if (!Row.Split(TEXT(","),&X,&Y)) continue;
+            const FIntPoint Cell(FCString::Atoi(*X),FCString::Atoi(*Y));
+            if (Cell==FIntPoint::ZeroValue || Streams.Contains(Cell)) continue;
+            const FString Path = FString::Printf(TEXT("/Game/OpenGoffstown/LocalGIS/Tile_%d_%d"),Cell.X,Cell.Y);
+            if (!FPackageName::DoesPackageExist(Path)) continue;
+            auto* Level = NewObject<ULevelStreamingDynamic>(GetWorld());
+            Level->SetWorldAssetByPackageName(FName(*Path));
+            Level->LevelTransform = FTransform(FVector(Cell.X*TileSize,Cell.Y*TileSize,0));
+            Level->SetShouldBeLoaded(false);
+            Level->SetShouldBeVisible(false);
+            GetWorld()->AddStreamingLevel(Level);
+            Streams.Add(Cell,Level);
+        }
+    }
     // A translucent unlit material whose Color (alpha included) we animate each frame.
     // The aurora material animates itself. Build it once with: -run=AuroraMaterial
     if (auto* Aurora = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/OpenGoffstown/Environment/M_Aurora.M_Aurora")))
@@ -152,8 +178,45 @@ void AMapBoundary::BeginPlay()
     Rebuild();
 }
 
+// The server keeps collision around every player. Clients only need their local views.
+// Leave the wall up on each machine until that neighbor has actually become visible.
+void AMapBoundary::UpdateStreaming()
+{
+    TArray<FVector> Sources;
+    for (auto It=GetWorld()->GetPlayerControllerIterator(); It; ++It)
+        if (const auto* PC=It->Get())
+            if (const APawn* Pawn=PC->GetPawn()) Sources.Add(Pawn->GetActorLocation());
+    bool Changed=false;
+    for (auto& Pair : Streams)
+    {
+        auto* Level=Pair.Value.Get();
+        if (!Level) continue;
+        const FVector Center=Level->LevelTransform.GetLocation();
+        const double Range=TileSize/2 + (Level->ShouldBeLoaded() ? 60000 : 40000);
+        const bool Near=Sources.ContainsByPredicate([&](const FVector& P)
+        {
+            return FMath::Abs(P.X-Center.X)<Range && FMath::Abs(P.Y-Center.Y)<Range;
+        });
+        Level->SetShouldBeLoaded(Near);
+        Level->SetShouldBeVisible(Near);
+        const bool Open=Near && Level->IsLevelVisible();
+        if (Open==VisibleTiles.Contains(Pair.Key)) continue;
+        if (Open) VisibleTiles.Add(Pair.Key);
+        else VisibleTiles.Remove(Pair.Key);
+        for (TActorIterator<AForest> Forest(GetWorld()); Forest; ++Forest)
+            Forest->StreamTrees(Pair.Key,Open);
+        Changed=true;
+    }
+    if (Changed) Rebuild();
+}
+
 void AMapBoundary::Tick(float Delta)
 {
+    if (!Streams.IsEmpty() && GetWorld()->GetTimeSeconds()>=NextStreamCheck)
+    {
+        NextStreamCheck=GetWorld()->GetTimeSeconds()+.2;
+        UpdateStreaming();
+    }
     Super::Tick(Delta);
     if (GetNetMode() == NM_DedicatedServer || Shimmer.IsEmpty()) return;
     // Northern lights: slow green and violet curtains that brighten and fade as a
@@ -189,13 +252,15 @@ void AMapBoundary::Rebuild()
     // cannot step through it in a single physics frame.
     constexpr double Inset = 100, Floor = -2000, Top = 12000, Thick = 400, Strip = 400;
     const double BandHeight = (Top-Floor)/Bands;
-    for (const FIntPoint& Tile : Unlocked)
+    TArray<FIntPoint> Active=Unlocked;
+    for (FIntPoint Cell : VisibleTiles) Active.AddUnique(Cell);
+    for (const FIntPoint& Tile : Active)
     {
         const FVector2D Center(Tile.X*TileSize,Tile.Y*TileSize);
         const double Half = TileSize/2-Inset;
         for (const FIntPoint Out : {FIntPoint(1,0),FIntPoint(-1,0),FIntPoint(0,1),FIntPoint(0,-1)})
         {
-            if (Unlocked.Contains(Tile+Out)) continue;
+            if (Active.Contains(Tile+Out)) continue;
             const bool Vertical = Out.X!=0;   // wall runs along Y when it faces east or west
             const FVector Run = Vertical ? FVector(0,1,0) : FVector(1,0,0);
             // Inner face stays at Half; the wall extends outward from there.
@@ -252,6 +317,58 @@ void AForest::ApplyTreeCollision()
 void AForest::RefreshDrawDistance()
 {
     for (auto& Stand : Stands) Stand->SetCullDistances(0,GoffSettings::TreeDistance());
+}
+
+void AForest::StreamTrees(FIntPoint Cell, bool Visible)
+{
+    if (!Visible)
+    {
+        for (auto It=TileStands.CreateKeyIterator(Cell); It; ++It)
+        {
+            if (auto* Stand=It.Value().Get())
+            {
+                Stands.RemoveSingleSwap(Stand);
+                Stand->DestroyComponent();
+            }
+        }
+        TileStands.Remove(Cell);
+        return;
+    }
+    if (Stands.Num()<3 || TileStands.Contains(Cell)) return;
+    const FString Path=FPaths::ProjectContentDir()/TEXT("OpenGoffstown/LocalGIS/Trees")/
+        FString::Printf(TEXT("Tile_%d_%d.bin"),Cell.X,Cell.Y);
+    TArray<uint8> Data;
+    struct FPlacement { float X,Y,Z,Height,Yaw,Species; };
+    static_assert(sizeof(FPlacement)==24);
+    if (!FFileHelper::LoadFileToArray(Data,*Path) || Data.Num()%sizeof(FPlacement))
+    {
+        UE_LOG(LogTemp,Warning,TEXT("Missing or invalid tree placements %s"),*Path);
+        return;
+    }
+    const FVector Offset(Cell.X*AMapBoundary::TileSize,Cell.Y*AMapBoundary::TileSize,0);
+    TArray<FTransform> Groups[3];
+    for (int32 I=0; I<Data.Num(); I+=sizeof(FPlacement))
+    {
+        FPlacement Tree;
+        FMemory::Memcpy(&Tree,Data.GetData()+I,sizeof(Tree));
+        const int32 Species=int32(Tree.Species);
+        if (Species<0 || Species>2) return;
+        const double Native=FMath::Max(1.,Stands[Species]->GetStaticMesh()->GetBounds().BoxExtent.Z*2);
+        Groups[Species].Emplace(FRotator(0,Tree.Yaw,0),Offset+FVector(Tree.X,Tree.Y,Tree.Z),FVector(Tree.Height/Native));
+    }
+    for (int32 I=0; I<3; ++I)
+    {
+        if (Groups[I].IsEmpty()) continue;
+        auto* Stand=NewObject<UHierarchicalInstancedStaticMeshComponent>(this);
+        Stand->SetupAttachment(RootComponent);
+        Stand->SetStaticMesh(Stands[I]->GetStaticMesh());
+        Stand->SetCollisionProfileName(TEXT("BlockAll"));
+        Stand->SetCullDistances(0,GoffSettings::TreeDistance());
+        Stand->AddInstances(Groups[I],false,false,false);
+        Stand->RegisterComponent();
+        Stands.Add(Stand);
+        TileStands.Add(Cell,Stand);
+    }
 }
 
 void AForest::BeginPlay()

@@ -10,9 +10,33 @@ Begin with the [town GIS and street index](https://www.goffstownnh.gov/400/Maps)
 
 ## Alene Lane pilot
 
+### School corridor
+
+The AleneTown level stays loaded at (0,0). Each line of tiles.csv adds one 1,008 m square east and south in integer grid coordinates. Neighbor maps contain local Landscape and collision meshes. Unreal applies the grid translation when streaming. A 400 m loading margin and a 600 m unloading margin reduce churn. The server considers every possessed player. Clients use local players. A wall opens only after the neighbor becomes visible. Tree transforms are in local centimeters and grouped by species into hierarchical instances. The HUD caches at most four map sheets.
+
+Use the pilot terrain, processed Alene files, RoadSurface and licensed tree meshes on a local development machine. With Python 3.13, NumPy, Pillow, Rasterio and Shapely 2.2, run from the repository root in this order.
+
+```powershell
+python gis/tiles.py
+python gis/stitch.py
+python gis/minimap.py
+python gis/check_school.py
+# Build OpenGoffstownEditor before running these commands.
+./tools/import-tiles.ps1
+./tools/test-school.ps1
+```
+
+New areas need DEM coverage and complete ArcGIS responses. Add grid coordinates to tiles.csv, keeping north and west neighbors first for texture blending. The default bake collects geometry before computing shared roofs. Run stitch.py once after a fresh bake. The importer verifies existing maps and refuses to overwrite them. To regenerate, archive the affected generated Tile_X_Y.umap, GroundColor_X_Y.uasset and GroundCover_X_Y.uasset together outside Content. Leave the original AleneTown and unsuffixed assets in place. Keep the GIS derivatives local while reuse review is open.
+
+The streamed tile bake reads town parking polygons (138 paved, 140 unpaved) and pedestrian linework (142 sidewalk, 144 walkway). It uses estimated total widths of 1.5 m and 1.1 m respectively. Road and driveway collision takes priority over parking, then paths. These surfaces exclude tree placements. The minimap includes both parking types. The original AleneTown pilot is unchanged.
+
+Lot 231 has illustrative paint based on the supplied aerial and street-level references. Stall counts, accessibility markings and the crossing are estimates. The paint and flush island edging have no collision. The lot footprint and islands use municipal geometry. No aerial image is baked into the game.
+
+The route check erodes the paved union by 1.25 m, then finds a path on a one-meter grid into the main parking aisle. GoffTestSchool moves a standalone pawn in steps, waits for streaming and probes pavement and boundary collision. Manual driving and asynchronous multiplayer crossings remain separate checks. Roof heights are estimates. Building 2947 uses school.py for three gables, classroom windows, the entrance gallery and service-side details. The school is exterior only. Its two tiles share a procedural brick texture. Generate one tile before the other on first import so only one process creates M_SchoolBrick and T_SchoolBrick. Archive both material assets with the two maps if changing the brick pattern. The model uses the current municipal ring order. Recheck the facade edge assignments if that survey changes. In a standalone editor game, GoffSchoolPhoto preloads the campus and captures the entrance, rear, side and front at 11, 15, 19 and 23 seconds.
+
 ### Town footprint review
 
-Open **Content → OpenGoffstown → LocalGIS → AleneTown** on the development machine. The editor uses the open level for Play. The shared default remains AleneHomes. LocalGIS is ignored by Git. Exclude it from distributed builds pending reuse review.
+Open **Content → OpenGoffstown → LocalGIS → AleneTown** on the development machine. The editor uses the open level for Play. LocalGIS is ignored by Git. Exclude it from distributed builds pending reuse review.
 
 To reproduce, use a clean preview copy with the shared RoadSurface material and the GIS inputs below. Run roads.py, town.py, municipal.py and then `python gis/ground.py --town`. Use Shapely 2.2 with GEOS 3.10 or later for constrained triangulation. Run the editor command below with `-Town` instead of `-Roads`, once to generate and again with `-Verify`. The importer refuses to replace saved assets.
 

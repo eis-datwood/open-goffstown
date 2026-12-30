@@ -53,5 +53,5 @@ private:
     void DrawEventScoreboard();
     void DrawMapAndChat();
     void DrawPlayerList();
-    UPROPERTY(Transient) TObjectPtr<UTexture2D> TownMap;
+    UPROPERTY(Transient) TMap<FIntPoint,TObjectPtr<UTexture2D>> TownSheets;
 };

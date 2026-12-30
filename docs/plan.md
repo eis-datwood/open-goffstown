@@ -138,6 +138,10 @@ Graphics and control preferences share %LOCALAPPDATA%/OpenGoffstown/Preferences/
 
 - [ ] Finish tile unlocks and save them with shared progress. The boundary in `MapFeatures.cpp` uses single sheets with a 180 m draw distance and independent collision boxes. Unlocking a neighbor removes the shared wall. Verify crossings in multiplayer.
 - [ ] Put a mailbox with the house number at each house (62 Alene Lane first pass written, untested). Add only confirmed addresses to `gis/addresses.csv`. Use its road-edge point for placement once more addresses are known.
+- [x] Model the Mountain View exterior across both school tiles with shared masonry, gabled classroom and service wings and a glazed entrance gallery. Keep trim out of the collision mesh.
+- [x] Include municipal parking and pedestrian paths in streamed tiles. Test the approach into the main school parking aisle and preserve the three mapped islands. Check estimated striping against current site references before treating it as surveyed.
+- [x] Extend the local AleneTown preview to Mountain View Middle School. Six streamed neighbors share the pilot grid. See gis/README.md for the manifest and the route check.
+- [ ] Profile asynchronous crossings on low settings and a joined client. Compare landscape LOD seams and frame times before scaling beyond the school. Resolve municipal reuse rights before distribution.
 - [ ] Prepare the pipeline for more tiles. Parameterize tile size, origin and output folder in the GIS scripts. Add a tile manifest, one folder per tile and a World Partition map. Replace the hand-traced roads with a repeatable source, and make house builders read data keyed by address.
 - [ ] Save a World Partition map as `/Game/OpenGoffstown/Maps/Goffstown`. Set the game, editor and server defaults to it. Enable One File Per Actor and add a safe Player Start.
 - [ ] Connect the existing walker and game mode to Explore locally and Join server menu choices.
