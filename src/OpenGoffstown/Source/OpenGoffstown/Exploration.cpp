@@ -1529,6 +1529,18 @@ void AWalker::ApplyDowned()
 void AWalker::TickBlower(float Delta)
 {
     constexpr double Throw = 520.;   // how far the stream reaches, in centimeters
+    // Point the nozzle where the player looks, whatever way the hand bone or the view root happens to be turned.
+    if (Inventory && Inventory->GetHeldId() == TEXT("blower"))
+    {
+        const FRotator Look = GetBaseAimRotation();
+        const bool bFirst = IsLocallyControlled() && !bThirdPerson;
+        for (auto& Part : bFirst ? ViewParts : HeldParts)
+            if (Part && Part->GetAttachParent())
+            {
+                const FQuat Want = bFirst ? Eyes->GetComponentQuat()*FQuat(FRotator(-4,6,0)) : FQuat(FRotator(Look.Pitch*.5,GetActorRotation().Yaw,0));
+                Part->SetRelativeRotation(Part->GetAttachParent()->GetComponentQuat().Inverse()*Want);
+            }
+    }
     const bool bOn = bTorch && Inventory && Inventory->GetHeldId() == TEXT("blower") && !bSeated && !bDowned && !EventTeam;
     if (!bOn || !HasAuthority()) return;
     const FVector Aim = GetBaseAimRotation().Vector();
