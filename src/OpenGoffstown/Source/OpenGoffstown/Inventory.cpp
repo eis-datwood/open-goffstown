@@ -9,11 +9,13 @@
 
 namespace
 {
+    constexpr const TCHAR* PaintPathPickup = TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial");
     const FItemDef Catalog[] = {
         {TEXT("hammer"),    TEXT("Hammer"),       50, 190, .85f, false},
         {TEXT("bat"),       TEXT("Baseball bat"), 35, 240, .70f, false},
         {TEXT("flashlight"),TEXT("Flashlight"),    0,   0, .30f, true},
         {TEXT("ladder"),    TEXT("Ladder"),        8, 150, .60f, false},
+        {TEXT("blower"),    TEXT("Leaf blower"),   0,   0, .30f, true},
         {TEXT("fists"),     TEXT("Fists"),         8, 150, .50f, false},
     };
 }
@@ -83,6 +85,17 @@ double BatRadius(double Z)
 UPrimitiveComponent* MakeItemPart(UObject* Owner,const FItemPart& P,UMaterialInterface* Paint,UMaterialInstanceDynamic*& Material)
 {
     UPrimitiveComponent* Part;
+    if (P.Shape == 4)
+    {
+        // The leaf blower: a modelled mesh with its own material, grip at the origin and nozzle toward +X.
+        auto* Model = NewObject<UStaticMeshComponent>(Owner);
+        Model->SetStaticMesh(LoadObject<UStaticMesh>(nullptr,TEXT("/Game/OpenGoffstown/PrivateBlower/SM_Blower.SM_Blower")));
+        if (auto* Skin = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/OpenGoffstown/PrivateBlower/M_Blower.M_Blower")))
+            Model->SetMaterial(0,Skin);
+        Model->SetRelativeLocation(P.Place);
+        Model->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        return Model;
+    }
     if (P.Shape == 3)
     {
         auto* Lathe = NewObject<UProceduralMeshComponent>(Owner);
@@ -142,6 +155,8 @@ void ItemParts(FName Id,TArray<FItemPart>& Out)
         Out = {{true,{-9,0,40},{3,3,120},TEXT("8A8F96")},{true,{9,0,40},{3,3,120},TEXT("8A8F96")}};
         for (int32 I=0;I<6;++I) Out.Add({false,{0,0,-10.f+I*22.f},{18,2,2},TEXT("B8BCC2")});
     }
+    else if (Id == TEXT("blower"))
+        Out = {{4,{0,0,0},{85,16,24},TEXT("F2B700")}};   // Size and colour only feed the hotbar icon.
     else if (Id == TEXT("flashlight"))
         Out = {{true,{0,0,9},{4,4,18},TEXT("2B2F36")},
                {true,{0,0,21},{6.4,6.4,8},TEXT("6B7078")},
@@ -198,6 +213,32 @@ void APickup::Build()
         C->SetRelativeLocation(bFlat ? FVector(0,0,8) : FVector(6,0,150));
         C->RegisterComponent();
         Parts.Add(C);
+        return;
+    }
+    if (ItemId == TEXT("blower"))
+    {
+        // Hung on the wall by its handle, the nozzle running along the wall; dropped, it lies on its side.
+        TArray<FItemPart> Model;
+        ItemParts(ItemId,Model);
+        auto* Paint = LoadObject<UMaterialInterface>(nullptr,PaintPathPickup);
+        UMaterialInstanceDynamic* Unused = nullptr;
+        auto* C = MakeItemPart(this,Model[0],Paint,Unused);
+        C->SetupAttachment(RootComponent);
+        C->SetRelativeRotation(bFlat ? FRotator(0,0,90) : FRotator(0,90,0));
+        C->SetRelativeLocation(bFlat ? FVector(0,0,12) : FVector(8,-10,150));
+        C->RegisterComponent();
+        Parts.Add(C);
+        if (!bFlat)
+            for (const double Along : {-8.,32.})   // two pegs under the body
+            {
+                UMaterialInstanceDynamic* Peg = nullptr;
+                UPrimitiveComponent* P = MakeItemPart(this,{1,{0,0,0},{2.2,2.2,12},TEXT("3A3D42")},Paint,Peg);
+                P->SetupAttachment(RootComponent);
+                P->SetRelativeRotation(FRotator(90,0,0));
+                P->SetRelativeLocation(FVector(6,-10+Along,129));
+                P->RegisterComponent();
+                Parts.Add(P);
+            }
         return;
     }
     TArray<FItemPart> Recipe;

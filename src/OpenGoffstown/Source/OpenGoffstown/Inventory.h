@@ -19,7 +19,7 @@ const FItemDef* FindItem(FName Id);
 
 // An item is a few primitives in a frame where +Z runs up the handle and the
 // origin is the grip. Sizes are centimeters. The last part of a flashlight is its lens.
-struct FItemPart { int32 Shape; FVector Place, Size; const TCHAR* Hex; }; // Shape: 0 cube, 1 cylinder, 2 sphere.
+struct FItemPart { int32 Shape; FVector Place, Size; const TCHAR* Hex; }; // Shape: 0 cube, 1 cylinder, 2 sphere, 3 bat, 4 leaf blower model.
 void ItemParts(FName Id,TArray<FItemPart>& Out);
 // Shape 3 is a smooth baseball bat lathed from BatRadius. Z runs along the bat in centimeters.
 double BatRadius(double Z);
@@ -77,7 +77,7 @@ public:
     void Init(FName Id,bool bOnGround = false);
     FName GetItemId() const { return ItemId; }
     // Height above the actor origin that the aim test uses: a ladder stands up, the rest lie on the ground.
-    double FocusHeight() const { return ItemId == TEXT("ladder") ? (bFlat ? 15. : 150.) : 6.; }
+    double FocusHeight() const { return ItemId == TEXT("ladder") ? (bFlat ? 15. : 150.) : ItemId == TEXT("blower") ? (bFlat ? 15. : 150.) : 6.; }
     FString Label() const { const FItemDef* Def = FindItem(ItemId); return Def ? Def->Label : TEXT("Item"); }
     // Local, cosmetic: brighten the glow while a player is aiming at it.
     void SetFocused(bool bOn);

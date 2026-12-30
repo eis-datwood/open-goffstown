@@ -10,6 +10,7 @@
 #include "Landscaping.h"
 #include "Inventory.h"
 #include "Ladder.h"
+#include "Bear.h"
 #include "GoffHUD.h"
 #include "GoffCar.h"
 #include "Animation/AnimInstance.h"
@@ -29,6 +30,7 @@
 #include "Camera/CameraComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/OverlapResult.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Components/CapsuleComponent.h"
@@ -157,6 +159,16 @@ void AExplorationMode::StartPlay()
             UE_LOG(LogTemp,Log,TEXT("Garage ladder at %s (floor hit %d)"),*Place.ToString(),(int32)Floor.bBlockingHit);
             if (auto* Item = GetWorld()->SpawnActor<APickup>(Place,FRotator(0,HomeFrame.Rotator().Yaw - 90,0)))
                 Item->Init(TEXT("ladder"));
+        }
+        // A leaf blower hangs on the same wall, a couple of meters along from the ladder.
+        {
+            const FVector Above = HomeFrame.TransformPosition(FVector(480,690,-100));
+            FHitResult Floor;
+            FVector Place = HomeFrame.TransformPosition(FVector(480,705,-232));
+            if (GetWorld()->LineTraceSingleByChannel(Floor,Above,Above-FVector(0,0,300),ECC_Visibility)) Place = FVector(Place.X,Place.Y,Floor.ImpactPoint.Z);
+            UE_LOG(LogTemp,Log,TEXT("Garage leaf blower at %s (floor hit %d)"),*Place.ToString(),(int32)Floor.bBlockingHit);
+            if (auto* Item = GetWorld()->SpawnActor<APickup>(Place,FRotator(0,HomeFrame.Rotator().Yaw - 90,0)))
+                Item->Init(TEXT("blower"));
         }
         // House number, roadside position in town-local centimeters and yaw
         // toward the pavement. Generated from the town parcel layer by gis/mailboxes.py.
@@ -979,7 +991,14 @@ void AWalker::Cycle(int32 Step)
     ServerSelect(((Inventory->GetSelected() + 1 + Step) % Ring + Ring) % Ring - 1);
 }
 
-void AWalker::ServerSelect_Implementation(int32 Slot) { if (!EventTeam) Inventory->Select(Slot); }
+void AWalker::ServerSelect_Implementation(int32 Slot)
+{
+    if (EventTeam) return;
+    const FName Before = Inventory->GetHeldId();
+    Inventory->Select(Slot);
+    // The blower shares the flashlight's on switch, so it starts off whenever it is picked up or put away.
+    if (Before != Inventory->GetHeldId() && (Before == TEXT("blower") || Inventory->GetHeldId() == TEXT("blower"))) bTorch = false;
+}
 
 // Puts one of the held item on the ground just ahead, where anyone can pick it up.
 void AWalker::ServerDrop_Implementation()
@@ -995,6 +1014,7 @@ void AWalker::ServerDrop_Implementation()
         ? FVector(Ground.ImpactPoint) : Ahead - FVector(0,0,GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
     if (auto* Item = GetWorld()->SpawnActor<APickup>(Place,FRotator(0,GetActorRotation().Yaw + 90,0)))
     {
+        if (Id == TEXT("blower")) bTorch = false;
         Item->Init(Id,true);
         Inventory->Remove(Id);
     }
@@ -1145,6 +1165,7 @@ void AWalker::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 void AWalker::Tick(float Delta)
 {
     Super::Tick(Delta);
+    TickBlower(Delta);
     if (bWasClimbing && !Climbing) { if (HasAuthority() && !bSeated) StopClimb(GetActorLocation()); else ApplyClimb(); }   // the ladder was taken away
     if (Climbing && (HasAuthority() || IsLocallyControlled()))
     {
@@ -1502,6 +1523,93 @@ void AWalker::ApplyDowned()
     GetMesh()->SetRelativeRotation(bDowned ? FQuat(FRotator(-88,0,0))*Upright : Upright);
     GetMesh()->SetRelativeLocation(bDowned ? FVector(0,0,-40) : FVector(0,0,-84));
     if (bDowned) PlaySynth(GetWorld(),ESound::Thud,GetActorLocation(),1.f);
+}
+
+// The leaf blower: while it is on, everyone sees leaves streaming from the nozzle, and the server shoves
+// players, bears and loose props that stand in the stream.
+void AWalker::TickBlower(float Delta)
+{
+    const bool bOn = bTorch && Inventory && Inventory->GetHeldId() == TEXT("blower") && !bSeated && !bDowned && !EventTeam;
+    constexpr int32 LeafCount = 36;
+    constexpr double Throw = 520.;   // how far the stream reaches, in centimeters
+    if (!bOn && Leaves.IsEmpty()) return;
+    UPrimitiveComponent* Source = IsLocallyControlled() && !bThirdPerson ? (ViewParts.Num() ? ViewParts[0].Get() : nullptr)
+                                                                       : (HeldParts.Num() ? HeldParts[0].Get() : nullptr);
+    const FVector Aim = GetBaseAimRotation().Vector();
+    const FVector Mouth = Source ? Source->GetComponentTransform().TransformPosition(FVector(72,0,-8)) : GetPawnViewLocation() + Aim*100;
+    if (bOn && Leaves.IsEmpty())
+    {
+        auto* Paint = LoadObject<UMaterialInterface>(nullptr,PaintPath);
+        const TCHAR* Colors[] = {TEXT("B5651D"),TEXT("C8A02A"),TEXT("6B8E23"),TEXT("8B3A1A")};
+        for (int32 I=0;I<LeafCount;++I)
+        {
+            auto* Leaf = NewObject<UStaticMeshComponent>(this);
+            Leaf->SetStaticMesh(LoadObject<UStaticMesh>(nullptr,CubePath));
+            auto* Tint = UMaterialInstanceDynamic::Create(Paint,this);
+            Tint->SetVectorParameterValue(TEXT("Color"),FLinearColor::FromSRGBColor(FColor::FromHex(Colors[I%4])));
+            Leaf->SetMaterial(0,Tint);
+            Leaf->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            Leaf->SetCastShadow(false);
+            Leaf->SetRelativeScale3D(FVector(.06,.04,.004));
+            Leaf->SetVisibility(false);
+            Leaf->RegisterComponent();
+            Leaves.Add(Leaf);
+        }
+        LeafVelocity.Init(FVector::ZeroVector,LeafCount);
+        LeafAge.Init(10.f,LeafCount);
+        LeafLife.Init(1.f,LeafCount);
+    }
+    bool bAny = false;
+    for (int32 I=0;I<Leaves.Num();++I)
+    {
+        LeafAge[I] += Delta;
+        if (LeafAge[I] >= LeafLife[I])
+        {
+            if (!bOn || FMath::FRand() > .5f) { Leaves[I]->SetVisibility(false); continue; }
+            LeafAge[I] = 0;
+            LeafLife[I] = FMath::FRandRange(.45f,.9f);
+            const FVector Spread(FMath::FRandRange(-1.f,1.f),FMath::FRandRange(-1.f,1.f),FMath::FRandRange(-1.f,1.f));
+            LeafVelocity[I] = Aim*FMath::FRandRange(900.f,1400.f) + Spread*160.;
+            Leaves[I]->SetWorldLocation(Mouth + Spread*4);
+            Leaves[I]->SetWorldRotation(FRotator(FMath::FRand()*360,FMath::FRand()*360,FMath::FRand()*360));
+            Leaves[I]->SetVisibility(true);
+        }
+        bAny = true;
+        LeafVelocity[I] = LeafVelocity[I]*FMath::Max(0.,1-1.6*Delta) + FVector(0,0,-260)*Delta;
+        Leaves[I]->AddWorldOffset(LeafVelocity[I]*Delta);
+        Leaves[I]->AddWorldRotation(FRotator(540*Delta,310*Delta,420*Delta));
+    }
+    if (!bOn && !bAny) { for (auto& Leaf : Leaves) if (Leaf) Leaf->DestroyComponent(); Leaves.Reset(); }
+    if (!bOn) return;
+    if (const double Now = GetWorld()->GetTimeSeconds(); Now >= NextBlowSound)
+    {
+        NextBlowSound = Now + .4;
+        PlaySynth(GetWorld(),ESound::Whoosh,Mouth,.6f);
+    }
+    if (!HasAuthority()) return;
+    TArray<FOverlapResult> Overlaps;
+    const FVector Centre = Mouth + Aim*Throw*.55;
+    GetWorld()->OverlapMultiByObjectType(Overlaps,Centre,FQuat::Identity,FCollisionObjectQueryParams(FCollisionObjectQueryParams::AllDynamicObjects),FCollisionShape::MakeSphere(Throw*.55));
+    TSet<AActor*> Pushed;
+    for (const FOverlapResult& Found : Overlaps)
+    {
+        AActor* Target = Found.GetActor();
+        UPrimitiveComponent* Part = Found.GetComponent();
+        if (!Target || !Part || Target == this || Target->IsA<AGoffCar>()) continue;
+        const FVector Offset = Target->GetActorLocation() - Mouth;
+        const double Reach = Offset.Size();
+        if (Reach > Throw || (Reach > 60 && FVector::DotProduct(Offset/Reach,Aim) < .85)) continue;
+        const double Strength = 1. - Reach/Throw*.7;
+        if (auto* Body = Cast<ACharacter>(Target))
+        {
+            if (Pushed.Contains(Target)) continue;
+            Pushed.Add(Target);
+            if (Cast<AWalker>(Target) && Cast<AWalker>(Target)->bDowned) continue;
+            Body->GetCharacterMovement()->AddImpulse(Aim.GetSafeNormal2D()*1700.*Strength*Delta,true);
+        }
+        else if (Part->IsSimulatingPhysics())
+            Part->AddImpulse(Aim*Part->GetMass()*500.*Strength*Delta,NAME_None,false);
+    }
 }
 
 void AWalker::ResolveStrike()

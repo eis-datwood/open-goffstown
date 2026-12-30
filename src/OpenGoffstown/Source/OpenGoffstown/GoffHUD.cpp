@@ -250,6 +250,7 @@ void AGoffHUD::DrawHUD()
         FString Hint;
         if (Walker->IsClimbing()) Hint = TEXT("W / S: climb   Right click: let go");
         else if (Walker->FocusedLadder()) Hint = bHoldingLadder || Walker->GetInventory()->GetHeldId().IsNone() ? TEXT("Right click: climb   Left click: pick up ladder") : TEXT("Right click: climb ladder");
+        else if (Walker->GetInventory()->GetHeldId() == TEXT("blower")) Hint = TEXT("Left click: blower on / off   E: drop");
         else if (bHoldingLadder) Hint = TEXT("Left click: lean the ladder where you aim   E: drop");
         if (!Hint.IsEmpty())
         {
@@ -281,10 +282,18 @@ void AGoffHUD::DrawHUD()
         TArray<FItemPart> Parts;
         ItemParts(Stack.Id,Parts);
         double Top = 1;
-        for (const FItemPart& P : Parts) Top = FMath::Max(Top,P.Place.Z + P.Size.Z/2);
+        for (const FItemPart& P : Parts) if (P.Shape != 4) Top = FMath::Max(Top,P.Place.Z + P.Size.Z/2);
         const float Scale = 46.f/Top;
         for (const FItemPart& P : Parts)
         {
+            if (P.Shape == 4)   // leaf blower: a black nozzle, a yellow motor and a handle
+            {
+                const float Mid = Y + Size/2;
+                DrawRect(FLinearColor(.06f,.06f,.07f,1),X+4,Mid-4,24,9);
+                DrawRect(FLinearColor(.95f,.7f,0,1),X+27,Mid-8,15,17);
+                DrawRect(FLinearColor(.06f,.06f,.07f,1),X+31,Mid-13,10,5);
+                continue;
+            }
             const float Wd = FMath::Max(2.f,P.Size.X*Scale), Ht = FMath::Max(2.f,P.Size.Z*Scale);
             DrawRect(FLinearColor::FromSRGBColor(FColor::FromHex(P.Hex)),X+Size/2-Wd/2,Y+Size-8-(P.Place.Z*Scale+Ht/2),Wd,Ht);
         }
