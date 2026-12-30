@@ -26,7 +26,7 @@ python gis/check_school.py
 ./tools/test-school.ps1
 ```
 
-New areas need DEM coverage and complete ArcGIS responses. Add grid coordinates to tiles.csv, keeping north and west neighbors first for texture blending. The default bake collects geometry before computing shared roofs. Run stitch.py once after a fresh bake. The importer verifies existing maps and refuses to overwrite them. To regenerate, archive the affected generated Tile_X_Y.umap, GroundColor_X_Y.uasset and GroundCover_X_Y.uasset together outside Content. Leave the original AleneTown and unsuffixed assets in place. Keep the GIS derivatives local while reuse review is open.
+New areas need DEM coverage and complete ArcGIS responses. Add grid coordinates to tiles.csv, keeping north and west neighbors first for texture blending. The default bake collects geometry before computing shared roofs. Run stitch.py once after a fresh bake. The importer verifies existing maps and refuses to overwrite them. To regenerate, archive the affected generated Tile_X_Y.umap, GroundColor_X_Y.uasset and GroundCover_X_Y.uasset together outside Content. Leave the original AleneTown and unsuffixed assets in place. The project owner confirmed clearance for the cooked game on 2026-12-30. Keep raw data, editor assets and reference imagery local.
 
 The streamed tile bake reads town parking polygons (138 paved, 140 unpaved) and pedestrian linework (142 sidewalk, 144 walkway). It uses estimated total widths of 1.5 m and 1.1 m respectively. Road and driveway collision takes priority over parking, then paths. These surfaces exclude tree placements. The minimap includes both parking types. The original AleneTown pilot is unchanged.
 
@@ -36,7 +36,7 @@ The route check erodes the paved union by 1.25 m, then finds a path on a one-met
 
 ### Town footprint review
 
-Open **Content → OpenGoffstown → LocalGIS → AleneTown** on the development machine. The editor uses the open level for Play. LocalGIS is ignored by Git. Exclude it from distributed builds pending reuse review.
+Open **Content → OpenGoffstown → LocalGIS → AleneTown** on the development machine. The editor uses the open level for Play. LocalGIS is ignored by Git. Only packaged game derivatives are cleared for distribution.
 
 To reproduce, use a clean preview copy with the shared RoadSurface material and the GIS inputs below. Run roads.py, town.py, municipal.py and then `python gis/ground.py --town`. Use Shapely 2.2 with GEOS 3.10 or later for constrained triangulation. Run the editor command below with `-Town` instead of `-Roads`, once to generate and again with `-Verify`. The importer refuses to replace saved assets.
 
@@ -44,7 +44,7 @@ The preview clips features at the landscape edge. Building and outbuilding walls
 
 After generating houses.csv with roads.py, install Shapely 2 in the same Python environment and run `python gis/town.py`. The [town viewer](https://experience.arcgis.com/experience/5752f891453a4757b326c8c8323c8c94) uses vector tiles for some layers. The companion planimetric feature service provides queryable geometry. The script requests geometry and object IDs only and uses cached goff*.json files on repeat runs.
 
-Open `processed/alene-lane/comparison.html` locally. Toggle layers to compare pilot outlines with municipal polygons. The CSV lists nearest center candidates and intersection area divided by union area. IDs can change when the town republishes data. The clipped town-local.json stores horizontal centimeters relative to the pilot origin. It contains no roof heights or terrain Z. Use these outputs for local review pending confirmation of redistribution terms.
+Open `processed/alene-lane/comparison.html` locally. Toggle layers to compare pilot outlines with municipal polygons. The CSV lists nearest center candidates and intersection area divided by union area. IDs can change when the town republishes data. The clipped town-local.json stores horizontal centimeters relative to the pilot origin. It contains no roof heights or terrain Z. Keep these working exports local.
 
 ### Road build
 

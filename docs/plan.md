@@ -141,7 +141,7 @@ Graphics and control preferences share %LOCALAPPDATA%/OpenGoffstown/Preferences/
 - [x] Model the Mountain View exterior across both school tiles with shared masonry, gabled classroom and service wings and a glazed entrance gallery. Keep trim out of the collision mesh.
 - [x] Include municipal parking and pedestrian paths in streamed tiles. Test the approach into the main school parking aisle and preserve the three mapped islands. Check estimated striping against current site references before treating it as surveyed.
 - [x] Extend the local AleneTown preview to Mountain View Middle School. Six streamed neighbors share the pilot grid. See gis/README.md for the manifest and the route check.
-- [ ] Profile asynchronous crossings on low settings and a joined client. Compare landscape LOD seams and frame times before scaling beyond the school. Resolve municipal reuse rights before distribution.
+- [ ] Profile asynchronous crossings on low settings and a joined client. Compare landscape LOD seams and frame times before scaling beyond the school. Owner confirmed clearance for the packaged game on 2026-12-30.
 - [ ] Prepare the pipeline for more tiles. Parameterize tile size, origin and output folder in the GIS scripts. Add a tile manifest, one folder per tile and a World Partition map. Replace the hand-traced roads with a repeatable source, and make house builders read data keyed by address.
 - [ ] Save a World Partition map as `/Game/OpenGoffstown/Maps/Goffstown`. Set the game, editor and server defaults to it. Enable One File Per Actor and add a safe Player Start.
 - [ ] Connect the existing walker and game mode to Explore locally and Join server menu choices.

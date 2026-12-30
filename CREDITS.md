@@ -16,7 +16,9 @@ repository (it is git-ignored). It is included in packaged game builds under eac
 | DZ Sample Trees | Fab | Fab Standard License | Ship only inside the built game, never as loose files |
 | Forest Mulch (mulch bed texture) | Fab, Quixel Megascans | Fab Standard License | Ship only inside the built game, never as loose files |
 
-Map data: Town of Goffstown GIS and NH GIS layers. House appearance references are private and not redistributed.
+Map data comes from the Town of Goffstown GIS, NH GIS layers and USGS 3DEP elevation data. House appearance references are private and not redistributed.
+
+The leaf blower uses the project?s private model, prepared for the game with a separate color texture. Distribution is limited to the packaged game.
 
 ## Vehicles
 
