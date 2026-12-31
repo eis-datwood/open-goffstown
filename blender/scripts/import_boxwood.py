@@ -31,14 +31,23 @@ path = dest + '/M_Boxwood'
 mat = assets.load_asset(path) if assets.does_asset_exist(path) else tools.create_asset('M_Boxwood', dest, u.Material, u.MaterialFactoryNew())
 mat.set_editor_property('blend_mode', u.BlendMode.BLEND_MASKED)
 mat.set_editor_property('two_sided', True)
-for prop, kind, y, sampler, pin in ((u.MaterialProperty.MP_BASE_COLOR, 'BaseColor', -450, u.MaterialSamplerType.SAMPLERTYPE_COLOR, 'RGB'),
-                                    (u.MaterialProperty.MP_NORMAL, 'Normal', -150, u.MaterialSamplerType.SAMPLERTYPE_NORMAL, 'RGB'),
-                                    (u.MaterialProperty.MP_ROUGHNESS, 'Roughness', 150, u.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR, 'R'),
-                                    (u.MaterialProperty.MP_OPACITY_MASK, 'Opacity', 450, u.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR, 'R')):
-    node = edit.create_material_expression(mat, u.MaterialExpressionTextureSample, -500, y)
-    node.set_editor_property('texture', tex[kind])
-    node.set_editor_property('sampler_type', sampler)
-    edit.connect_material_property(node, pin, prop)
+# Base color tinted toward green, a constant roughness and the cutout from the opacity map. The scan's own normal map made the
+# leaves look grey in the game's light.
+color = edit.create_material_expression(mat, u.MaterialExpressionTextureSample, -700, -200)
+color.set_editor_property('texture', tex['BaseColor'])
+tint = edit.create_material_expression(mat, u.MaterialExpressionConstant3Vector, -700, 0)
+tint.set_editor_property('constant', u.LinearColor(1.1, 1.6, 0.6, 1))
+mul = edit.create_material_expression(mat, u.MaterialExpressionMultiply, -450, -100)
+edit.connect_material_expressions(color, 'RGB', mul, 'A')
+edit.connect_material_expressions(tint, '', mul, 'B')
+edit.connect_material_property(mul, '', u.MaterialProperty.MP_BASE_COLOR)
+opacity = edit.create_material_expression(mat, u.MaterialExpressionTextureSample, -700, 250)
+opacity.set_editor_property('texture', tex['Opacity'])
+opacity.set_editor_property('sampler_type', u.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
+edit.connect_material_property(opacity, 'R', u.MaterialProperty.MP_OPACITY_MASK)
+rough = edit.create_material_expression(mat, u.MaterialExpressionConstant, -450, 150)
+rough.set_editor_property('r', 0.85)
+edit.connect_material_property(rough, '', u.MaterialProperty.MP_ROUGHNESS)
 edit.recompile_material(mat)
 assets.save_loaded_asset(mat, False)
 

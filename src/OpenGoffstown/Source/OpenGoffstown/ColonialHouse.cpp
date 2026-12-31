@@ -64,6 +64,32 @@ namespace
     {
         UWorld* World = Owner->GetWorld();
         int32 Serial = 0;
+        // The wall and the hedge on it share one straight top line, so the top stays parallel to itself on a sloping lot.
+        // It runs between the ground under the first and last wall chunk and is lifted until every chunk is above ground.
+        FVector2D WallA(0,0), WallB(0,0);
+        double GroundA = 0, GroundB = 0, Lift = 0;
+        bool bWall = false;
+        {
+            const FSiteProp* First = nullptr; const FSiteProp* Last = nullptr;
+            for (const FSiteProp& P : SiteProps) if (P.Kind == 0 && P.CellX == Cell.X && P.CellY == Cell.Y) { if (!First) First = &P; Last = &P; }
+            if (First && GroundZ(World,First->X,First->Y,GroundA) && GroundZ(World,Last->X,Last->Y,GroundB))
+            {
+                bWall = true;
+                WallA = FVector2D(First->X,First->Y); WallB = FVector2D(Last->X,Last->Y);
+                for (const FSiteProp& P : SiteProps)
+                {
+                    double G;
+                    if (P.Kind != 0 || P.CellX != Cell.X || P.CellY != Cell.Y || !GroundZ(World,P.X,P.Y,G)) continue;
+                    const double T = FMath::Clamp(FVector2D::DotProduct(FVector2D(P.X,P.Y) - WallA,WallB - WallA)/FMath::Max(1.,(WallB - WallA).SizeSquared()),0.,1.);
+                    Lift = FMath::Max(Lift,G + 5 - FMath::Lerp(GroundA,GroundB,T));
+                }
+            }
+        }
+        auto WallTop = [&](const FSiteProp& P)
+        {
+            const double T = FMath::Clamp(FVector2D::DotProduct(FVector2D(P.X,P.Y) - WallA,WallB - WallA)/FMath::Max(1.,(WallB - WallA).SizeSquared()),0.,1.);
+            return FMath::Lerp(GroundA,GroundB,T) + Lift;
+        };
         for (const FSiteProp& P : SiteProps)
         {
             if (P.CellX != Cell.X || P.CellY != Cell.Y) continue;
@@ -79,16 +105,16 @@ namespace
                 if (!GroundZ(World,P.X + Along.X*Half,P.Y + Along.Y*Half,Front)) Front = Mid;
                 if (!GroundZ(World,P.X - Along.X*Half,P.Y - Along.Y*Half,Back)) Back = Mid;
             }
-            const bool bSlope = P.Kind == 0;   // a fence stays level, stepped to the lowest ground under each panel
+            const bool bSlope = false;   // a fence stays level, stepped to the lowest ground under each panel
             if (P.Kind == 2) Mid = FMath::Min(Mid,FMath::Min(Front,Back));
             const double Pitch = bSlope && Half > 0 ? FMath::Clamp(FMath::RadiansToDegrees(FMath::Atan2(Front - Back,Half*2)),-12.,12.) : 0.;
             FVector Scale(1), At(P.X,P.Y,Mid);
             switch (P.Kind)
             {
-            case 0: Scale = FVector(1,.45,.3); At.Z = Mid - 4; break;      // the 2.1 m scan squeezed to a 63 cm wall
+            case 0: Scale = FVector(1,.45,.45); At.Z = (bWall ? WallTop(P) : Mid) - 40; break;   // the 2.1 m scan squeezed to a 95 cm wall
             case 1:
                 Scale = FVector(P.Size/FMath::Max(1.,Mesh->GetBounds().BoxExtent.Z*2));
-                At.Z = Mid + 55;
+                At.Z = (bWall ? WallTop(P) : Mid) + 50;
                 break;
             default: break;
             }
