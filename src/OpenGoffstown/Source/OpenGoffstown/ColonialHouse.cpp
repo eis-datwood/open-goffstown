@@ -127,6 +127,29 @@ void AColonialHouse::Build()
         return GetActorLocation().Z;
     };
 
+    // A modeled house: place the imported mesh instead of building the colonial from boxes. The mesh is
+    // centred on the footprint with its front toward +Y, and its z = 0 is the grade at the front door.
+    const int32 ModelAt = Features.Find(TEXT("model="));
+    if (ModelAt != INDEX_NONE)
+    {
+        FString Path = Features.Mid(ModelAt + 6);
+        int32 End = INDEX_NONE;
+        if (Path.FindChar(TEXT(' '),End)) Path.LeftInline(End);
+        const FString Name = FPaths::GetBaseFilename(Path);
+        const FString Asset = FString::Printf(TEXT("/Game/OpenGoffstown/Buildings/%s.%s"),*Path,*Name);
+        if (UStaticMesh* Model = LoadObject<UStaticMesh>(nullptr,*Asset))
+        {
+            SetActorLocation(FVector(L.X,L.Y,GroundAt(FVector(70,L.D/2+100,0))));
+            auto* Shell = NewObject<UStaticMeshComponent>(this,TEXT("Model"));
+            Shell->SetStaticMesh(Model);
+            Shell->SetupAttachment(GetRootComponent());
+            Shell->SetCollisionProfileName(TEXT("BlockAll"));
+            Shell->RegisterComponent();
+            return;
+        }
+        UE_LOG(LogTemp,Warning,TEXT("Modeled house %s is missing, using the colonial shell"),*Asset);
+    }
+
     // Layout, in the house frame: +X runs right as seen from the road, +Y toward the road.
     const double W = L.W, D = L.D, Side = L.Wing;
     const double PorchD = bPorch ? 300 : 0;

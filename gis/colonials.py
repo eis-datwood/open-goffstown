@@ -37,9 +37,10 @@ LOOKS = {
     "20 Range Road": (1, "C9CCCB", "7A4A52", "F4F4F0", "2B3550", "F4F4F0", ""),
     "21 Range Road": (1, "8E9FB5", "1E1E20", "B5683A", "4A4D52", "8E9FB5", ""),
     "31 Range Road": (1, "9FAEC4", "1E1E20", "A33A32", "4A4D52", "F4F4F0", ""),
-    # A 1.5-story cape on the corner at the Tibbetts Hill bend, with an open carport at the right
-    # (drawn as the wing). White siding, navy shutters, dark gray roof.
-    "1 Tibbetts Hill Rd": (1, "F2F1EC", "1F2A4A", "3A3A38", "4A4D52", "F4F4F0", "pediment"),
+    # A 1.5-story cape on the corner at the Tibbetts Hill bend with a hip-roofed west wing and an open
+    # carport at the right. Drawn from a Blender model (blender/houses/1-tibbetts-hill-rd), so the colors
+    # and features here only matter if the model is missing.
+    "1 Tibbetts Hill Rd": (1, "F2F1EC", "1F2A4A", "3A3A38", "4A4D52", "F4F4F0", "pediment model=1-tibbetts-hill-rd/SM_House1_Tibbetts"),
 }
 
 # Houses outside the pilot tile: address -> (tile cell, parcel site number, parcel street, centerline street).

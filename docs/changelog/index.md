@@ -4,7 +4,7 @@
 
 ### 1 Tibbetts Hill Rd
 
-The corner cape at the Tibbetts Hill bend now has its own exterior in white with navy shutters, a dark gray roof, a gabled entry and an open carport on the right, replacing the plain gray shell. Detailed houses in other terrain areas now appear and disappear with their tile.
+The corner house at the Tibbetts Hill bend is now a modeled cape instead of a plain shell: white clapboards and navy shutters, a hip-roofed west wing with a ribbon of windows, an entry portico with a dormer above it, an outside brick chimney and an open carport on the east side. Detailed houses in other terrain areas now appear and disappear with their tile. The hedge and stone wall are not modeled yet.
 
 ### Town map
 
