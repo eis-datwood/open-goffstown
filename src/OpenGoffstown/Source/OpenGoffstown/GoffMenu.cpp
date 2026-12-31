@@ -10,6 +10,7 @@
 #include "Exploration.h"
 #include "GoffCar.h"
 #include "Widgets/Input/SCheckBox.h"
+#include "Widgets/Input/SSlider.h"
 #include "Widgets/SCompoundWidget.h"
 #include "Framework/Application/SlateApplication.h"
 
@@ -322,8 +323,23 @@ void UGoffGameInstance::Rebuild(bool bPause)
         const TArray<FString> Names = {TEXT("Low"),TEXT("Medium"),TEXT("High"),TEXT("Full")};
         Row(TEXT("Render scale"),&FGraphics::Scale,{50,60,67,75,85,90,100},
             {TEXT("50%"),TEXT("60%"),TEXT("67%"),TEXT("75%"),TEXT("85%"),TEXT("90%"),TEXT("100%")});
-        Row(TEXT("View distance / trees"),&FGraphics::Distance,Levels,
-            {TEXT("150 m"),TEXT("300 m"),TEXT("600 m"),TEXT("Full")});
+        Rows->AddSlot().AutoHeight().Padding(2,2)
+        [ SNew(SHorizontalBox)
+            + SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)
+                [ SNew(STextBlock).Text(FText::FromString(TEXT("Draw distance"))).Font(FCoreStyle::GetDefaultFontStyle("Regular",15)) ]
+            + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+                [ SNew(SBox).WidthOverride(200)
+                    [ SNew(SSlider).MinValue(0.f).MaxValue(float(DrawSteps)).StepSize(1.f)
+                        .Value_Lambda([Pending]{ return float(DrawMetersToStep(Pending->DrawDistance)); })
+                        .OnValueChanged_Lambda([Pending,Selected](float Step){
+                            *Selected=4; Pending->DrawDistance=DrawStepToMeters(FMath::RoundToInt(Step));
+                        }) ] ]
+            + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+                [ SNew(SBox).WidthOverride(110).HAlign(HAlign_Center)
+                    [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",15)).Text_Lambda([Pending]{
+                        return Pending->DrawDistance<=0 ? FText::FromString(TEXT("Unlimited"))
+                            : FText::FromString(FString::Printf(TEXT("%d m"),Pending->DrawDistance));
+                    }) ] ] ];
         Row(TEXT("Terrain and shading"),&FGraphics::Detail,Levels,Names);
         Row(TEXT("Shadows"),&FGraphics::Shadows,Levels,Names);
         Row(TEXT("Textures"),&FGraphics::Textures,Levels,Names);

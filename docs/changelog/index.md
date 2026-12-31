@@ -10,6 +10,10 @@ Type `/pos` in chat to see where you stand: world X, Y and Z in centimeters, you
 
 The corner house at the Tibbetts Hill bend is now a modeled cape instead of a plain shell: white clapboards and navy shutters, a hip-roofed west wing with a ribbon of windows, an entry portico with a dormer above it, an outside brick chimney and an open carport on the east side. Detailed houses in other terrain areas now appear and disappear with their tile. The corner now has a mossy fieldstone wall with shrubs on top, the navy fence along Center St, the hydrant, bollard and stop sign, and several large trees around the lot. The wall, shrubs and fence are set piece by piece on the terrain, so they follow the slope instead of floating, and the stop sign's back no longer flickers.
 
+### Draw distance slider
+
+Settings > Graphics now has a Draw distance slider from 100 m to 1500 m in 50 m steps, plus Unlimited. Trees, houses and props in the streamed terrain areas disappear beyond the chosen distance, which helps older laptop graphics cards. Low is 300 m, Medium 600 m, High 1200 m and Full is Unlimited. Existing saved settings are converted from the old four-step distance. Collision and game simulation are unchanged.
+
 ### Town map
 
 Press M in AleneTown to open a full-screen map of all seven terrain areas. Drag to pan, use the wheel to zoom, and press Space to find yourself. Street names appear as you zoom in, and hovering over a mailbox shows its address. Mountain View Middle School and other players are marked. Press M or Esc to close.
