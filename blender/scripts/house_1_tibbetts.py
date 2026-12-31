@@ -40,6 +40,7 @@ PALETTE = {
     'M_Hydrant_Red': (0.4, 0.02, 0.02),
     'M_Hydrant_Yellow': (0.5, 0.35, 0.02),
     'M_Pole_Gray': (0.12, 0.12, 0.12),
+    'M_Mulch': (0.15, 0.04, 0.02),
 }
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -397,6 +398,9 @@ for k in range(16):
 for z in (0.25, 1.25):
     box(f'Prop_Fence_Rail_{z}', 'M_Fence_Navy', -1.2, 1.2, 0.02, 0.07, z, z + 0.1)
 box('Prop_Fence_Post', 'M_Fence_Navy', 1.14, 1.26, -0.07, 0.09, -0.6, 1.85)
+
+# Mulch bed, 2.2 by 1.6 m and 4 cm thick, laid in front of the wall. The game gives it the project's mulch material.
+box('Prop_Mulch_Bed', 'M_Mulch', -1.1, 1.1, -0.8, 0.8, 0.0, 0.04)
 
 cylinder('Prop_Hydrant_Body', 'M_Hydrant_Red', 0, 0, -0.3, 0.55, 0.13)
 cylinder('Prop_Hydrant_Cap', 'M_Hydrant_Yellow', 0, 0, 0.55, 0.72, 0.15)

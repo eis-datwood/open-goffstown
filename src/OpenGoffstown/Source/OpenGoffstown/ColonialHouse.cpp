@@ -26,30 +26,22 @@ namespace
 #include "SiteTrees.inc"
     };
     // Street props around modeled houses (SiteProps.inc): tile cell, kind, centre in cm, yaw, size, variant.
-    // Kinds: 0 stone wall, 1 shrub (size = height in cm), 2 fence panel, 3 hydrant, 4 bollard, 5 stop sign.
+    // Kinds: 0 stone wall, 1 boxwood (size = height in cm), 2 fence panel, 3 hydrant, 4 bollard, 5 stop sign, 6 mulch.
     // Each piece is set on the ground where it stands, so the line follows a sloping lot.
     struct FSiteProp { int32 CellX, CellY, Kind; double X, Y, Yaw, Size; int32 Variant; };
     const FSiteProp SiteProps[] = {
 #include "SiteProps.inc"
     };
-    const TCHAR* const ShrubNames[] = { TEXT("Shrub_B/GV_Vol7_Shrub_B_full_type1"), TEXT("Shrub_C/GV_Vol7_Shrub_C_full_type1"),
-                                        TEXT("Shrub_D/GV_Vol7_Shrub_D_full_type1") };
-
     UStaticMesh* PropMesh(const FSiteProp& P)
     {
         FString Path;
         switch (P.Kind)
         {
         case 0: Path = TEXT("/Game/Utility/StoneWall/SM_StoneWall.SM_StoneWall"); break;
-        case 1:
-        {
-            const TCHAR* Entry = ShrubNames[P.Variant % UE_ARRAY_COUNT(ShrubNames)];
-            Path = FString::Printf(TEXT("/Game/GV_FreeShrubsPack/Meshes/Shrubs/Wind/%s.%s"),Entry,*FPaths::GetCleanFilename(Entry));
-            break;
-        }
+        case 1: Path = TEXT("/Game/Utility/Boxwood/SM_Boxwood.SM_Boxwood"); break;
         default:
         {
-            static const TCHAR* const Names[] = { TEXT("Fence"), TEXT("Hydrant"), TEXT("Bollard"), TEXT("Stop") };
+            static const TCHAR* const Names[] = { TEXT("Fence"), TEXT("Hydrant"), TEXT("Bollard"), TEXT("Stop"), TEXT("Mulch") };
             Path = FString::Printf(TEXT("/Game/OpenGoffstown/Buildings/1-tibbetts-hill-rd/SM_Tibbetts%s.SM_Tibbetts%s"),Names[P.Kind-2],Names[P.Kind-2]);
         }
         }
@@ -77,7 +69,7 @@ namespace
             if (P.CellX != Cell.X || P.CellY != Cell.Y) continue;
             UStaticMesh* Mesh = PropMesh(P);
             if (!Mesh) continue;
-            const double Half = P.Kind == 0 ? 200. : P.Kind == 2 ? 120. : 0.;
+            const double Half = P.Kind == 0 ? 200. : P.Kind == 2 ? 120. : P.Kind == 6 ? 100. : 0.;
             const FVector2D Along(FMath::Cos(FMath::DegreesToRadians(P.Yaw)),FMath::Sin(FMath::DegreesToRadians(P.Yaw)));
             double Mid = 0, Front = 0, Back = 0;
             if (!GroundZ(World,P.X,P.Y,Mid)) continue;
@@ -87,21 +79,21 @@ namespace
                 if (!GroundZ(World,P.X + Along.X*Half,P.Y + Along.Y*Half,Front)) Front = Mid;
                 if (!GroundZ(World,P.X - Along.X*Half,P.Y - Along.Y*Half,Back)) Back = Mid;
             }
-            const double Pitch = Half > 0 ? FMath::RadiansToDegrees(FMath::Atan2(Front - Back,Half*2)) : 0.;
+            const double Pitch = Half > 0 ? FMath::Clamp(FMath::RadiansToDegrees(FMath::Atan2(Front - Back,Half*2)),-12.,12.) : 0.;
             FVector Scale(1), At(P.X,P.Y,Mid);
             switch (P.Kind)
             {
-            case 0: Scale = FVector(1,.45,1); At.Z = Mid - 155; break;     // 55 cm of a 2.1 m scan shows above the grade
+            case 0: Scale = FVector(1,.45,.3); At.Z = Mid - 4; break;      // the 2.1 m scan squeezed to a 63 cm wall
             case 1:
                 Scale = FVector(P.Size/FMath::Max(1.,Mesh->GetBounds().BoxExtent.Z*2));
-                At.Z = Mid + 45;
+                At.Z = Mid + 55;
                 break;
             default: break;
             }
             auto* Piece = NewObject<UStaticMeshComponent>(Owner,*FString::Printf(TEXT("Site%d"),Serial++));
             Piece->SetStaticMesh(Mesh);
             Piece->SetMobility(EComponentMobility::Movable);
-            Piece->SetCollisionProfileName(P.Kind == 1 ? TEXT("NoCollision") : TEXT("BlockAll"));
+            Piece->SetCollisionProfileName(P.Kind == 1 || P.Kind == 6 ? TEXT("NoCollision") : TEXT("BlockAll"));
             Piece->SetupAttachment(Owner->GetRootComponent());
             Piece->RegisterComponent();
             Piece->SetWorldTransform(FTransform(FRotator(Pitch,P.Yaw,0),At,Scale));

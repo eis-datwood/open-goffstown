@@ -44,7 +44,7 @@ for name, (r, g, b, rough) in palette.items():
     assets.save_loaded_asset(mat, False)
     materials[name] = mat
 
-for name in ('SM_House1_Tibbetts', 'SM_TibbettsFence', 'SM_TibbettsHydrant', 'SM_TibbettsBollard', 'SM_TibbettsStop'):
+for name in ('SM_House1_Tibbetts', 'SM_TibbettsFence', 'SM_TibbettsHydrant', 'SM_TibbettsBollard', 'SM_TibbettsStop', 'SM_TibbettsMulch'):
     task = u.AssetImportTask()
     task.filename = str(src/(name + '.fbx'))
     task.destination_path = dest
@@ -62,7 +62,7 @@ for name in ('SM_House1_Tibbetts', 'SM_TibbettsFence', 'SM_TibbettsHydrant', 'SM
     slots = [str(m.material_slot_name) for m in mesh.get_editor_property('static_materials')]
     print('HOUSECHECK', name, mesh.get_bounding_box(), slots)
     for index, slot in enumerate(slots):
-        mesh.set_material(index, materials.get(slot) or materials['M_Siding_Vinyl'])   # an unused slot may lack a color
+        mesh.set_material(index, (assets.load_asset('/Game/Utility/Mulch/M_Mulch') if name == 'SM_TibbettsMulch' else materials.get(slot) or materials['M_Siding_Vinyl']))   # an unused slot may lack a color
     nanite = mesh.get_editor_property('nanite_settings')
     nanite.set_editor_property('enabled', False)
     mesh.set_editor_property('nanite_settings', nanite)

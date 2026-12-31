@@ -97,7 +97,7 @@ range_line = between(RANGE_IDS)
 # (species 2) for maples and the willow stand-in. Everything else is written to site.json for the Blender model.
 SITES = {
     "1 Tibbetts Hill Rd": dict(
-        trees=[(4.5, 6.5, 2, 17.0), (-6.5, 6.5, 2, 13.0), (9.5, 8.0, 2, 8.0), (12.0, 9.5, 2, 7.0),
+        trees=[(1.2, 7.5, 2, 17.0), (-6.5, 6.5, 2, 13.0), (11.8, 7.5, 2, 8.0), (13.8, 9.0, 2, 7.0),
                (-12.5, 1.5, 2, 12.0)],
         wall_x=(-13.0, -4.0), wall_inset=3.0, fence_x=-16.3, fence_inset=3.6, fence_y=(1.0, -22.0),
         hydrant_x=-8.5, bollard_x=-6.9, stop=(-4.2, 0.9)),
@@ -153,7 +153,10 @@ def make_site(address, cell, cx, cy, yaw):
     for i, (u, v, h, _) in enumerate(pieces(wall, 4.0)):
         row(0, u, v, h)                                                    # stone wall, 4.4 m scan
     for i, (u, v, h, _) in enumerate(pieces(wall, 1.5)):
-        row(1, u, v, h, 130 + (i*37) % 25, i)                              # hedge shrubs on the wall
+        row(1, u, v, h, 125 + (i*37) % 12, i)                              # clipped boxwood on the wall
+    bed = max((wall.offset_curve(1.0), wall.offset_curve(-1.0)), key=lambda c: c.interpolate(.5, normalized=True).distance(Point(0, 0)))
+    for u, v, h, _ in pieces(bed, 2.0):
+        row(6, u, v, h)                                                    # mulch bed in front of the wall
     for u, v, h, _ in pieces(fence, 2.4):
         # The rails face the house, away from the road: flip the panel when its back side faces out.
         r = math.radians(h)
