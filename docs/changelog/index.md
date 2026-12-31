@@ -2,7 +2,9 @@
 
 ## December 31, 2026
 
-### Whole-town map
+### Whole-town map (version 0.2.0)
+
+![Roads and buildings across all of Goffstown](../images/town-map.png)
 
 The map now covers all of Goffstown: 123 one-kilometre tiles of terrain, buildings, driveways, sidewalks, trees, power lines and mailboxes built from the town's GIS and USGS lidar. Hills above 356 m (the two Uncanoonucs) are supported through a per-tile elevation base. Roads now carry painted lines: a double yellow centre line where the road is wide enough for two lanes, and white edge lines. Mailboxes are placed for about 4,900 more addresses; around 420 addresses on streets the town's centerline layer does not name are left without one. The tiles stream in as you move, as before.
 
