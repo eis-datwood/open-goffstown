@@ -134,7 +134,7 @@ namespace
         // The mulch bed is one mesh draped on the ground: a grid of points across the strip, each set 1.5 cm above
         // the terrain under it, so the bed bends with the slope instead of lying in flat tiles.
         TArray<FVector> Verts; TArray<FVector2D> UVs; TArray<int32> Tris;
-        constexpr int32 Across = 9;
+        constexpr int32 Across = 17;
         const double Half = 80.;
         int32 Rows = 0;
         for (const FSiteProp& P : SiteProps)
@@ -148,7 +148,7 @@ namespace
                 const double X = P.X + Side.X*Off, Y = P.Y + Side.Y*Off;
                 double Z = 0;
                 if (!GroundZ(World,X,Y,Z)) Z = Verts.Num() ? Verts.Last().Z : 0;
-                Verts.Add(FVector(X,Y,Z + 1.5));
+                Verts.Add(FVector(X,Y,Z + 3));
                 UVs.Add(FVector2D(X,Y)/60.);
             }
             if (Rows++ > 0)

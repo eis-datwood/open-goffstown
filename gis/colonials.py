@@ -155,7 +155,7 @@ def make_site(address, cell, cx, cy, yaw):
     for i, (u, v, h, _) in enumerate(pieces(wall, 1.15)):
         row(1, u, v, h, 120, i)                              # clipped boxwood on the wall
     bed = max((wall.offset_curve(1.1), wall.offset_curve(-1.1)), key=lambda c: c.interpolate(.5, normalized=True).distance(Point(0, 0)))
-    for u, v, h, _ in pieces(bed, 0.6):
+    for u, v, h, _ in pieces(bed, 0.3):
         row(6, u, v, h)                                                    # mulch strip centre line, 1.6 m wide
     for u, v, h, _ in pieces(fence, 2.4):
         # The rails face the house, away from the road: flip the panel when its back side faces out.

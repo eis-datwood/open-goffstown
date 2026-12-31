@@ -67,6 +67,16 @@ opts.static_mesh_import_data.set_editor_property('generate_lightmap_u_vs', False
 task.options = opts
 tools.import_asset_tasks([task])
 mesh = task.get_objects()[0]
-mesh.set_material(0, mat)
+# The scan has two slots: the leaves ('Atlas') and a billboard card for distant views. The billboard is hidden.
+hidden_path = dest + '/M_BoxwoodHidden'
+hidden = assets.load_asset(hidden_path) if assets.does_asset_exist(hidden_path) else tools.create_asset('M_BoxwoodHidden', dest, u.Material, u.MaterialFactoryNew())
+hidden.set_editor_property('blend_mode', u.BlendMode.BLEND_MASKED)
+zero = edit.create_material_expression(hidden, u.MaterialExpressionConstant, -300, 0)
+zero.set_editor_property('r', 0.0)
+edit.connect_material_property(zero, '', u.MaterialProperty.MP_OPACITY_MASK)
+edit.recompile_material(hidden)
+assets.save_loaded_asset(hidden, False)
+for index, slot in enumerate(mesh.get_editor_property('static_materials')):
+    mesh.set_material(index, hidden if str(slot.material_slot_name) == 'Billboard' else mat)
 assets.save_loaded_asset(mesh, False)
 print('BOXCHECK', mesh.get_bounding_box(), mesh.get_num_triangles(0))

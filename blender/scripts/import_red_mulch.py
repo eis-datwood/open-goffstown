@@ -48,6 +48,15 @@ for kind, prop, y, sampler, pin in (('BaseColor', u.MaterialProperty.MP_BASE_COL
     node.set_editor_property('texture', tex[kind])
     node.set_editor_property('sampler_type', sampler)
     edit.connect_material_expressions(uv, '', node, 'UVs')
+    if kind == 'BaseColor':
+        # The scan is raspberry red; a warmer tint gives the red-brown of real bark mulch.
+        tint = edit.create_material_expression(mat, u.MaterialExpressionConstant3Vector, -500, -500)
+        tint.set_editor_property('constant', u.LinearColor(0.85, 0.75, 0.4, 1))
+        mix = edit.create_material_expression(mat, u.MaterialExpressionMultiply, -250, -300)
+        edit.connect_material_expressions(node, 'RGB', mix, 'A')
+        edit.connect_material_expressions(tint, '', mix, 'B')
+        edit.connect_material_property(mix, '', prop)
+        continue
     edit.connect_material_property(node, pin, prop)
 mat.set_editor_property('two_sided', True)
 edit.recompile_material(mat)
