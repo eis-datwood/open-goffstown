@@ -40,7 +40,7 @@ LOOKS = {
     # A 1.5-story cape on the corner at the Tibbetts Hill bend with a hip-roofed west wing and an open
     # carport at the right. Drawn from a Blender model (blender/houses/1-tibbetts-hill-rd), so the colors
     # and features here only matter if the model is missing.
-    "1 Tibbetts Hill Rd": (1, "F2F1EC", "1F2A4A", "3A3A38", "4A4D52", "F4F4F0", "pediment model=1-tibbetts-hill-rd/SM_House1_Tibbetts"),
+    "1 Tibbetts Hill Rd": (1, "F2F1EC", "1F2A4A", "3A3A38", "4A4D52", "F4F4F0", "pediment model=1-tibbetts-hill-rd/SM_House1_Tibbetts paving=313,965,-453,357"),
 }
 
 # Houses outside the pilot tile: address -> (tile cell, parcel site number, parcel street, centerline street).

@@ -45,7 +45,9 @@ for name, (r, g, b, rough) in palette.items():
     materials[name] = mat
 
 # The carport's paving matches the town driveway beside it: the driveway's grainy noise over a dark gray, not a flat color.
-asphalt = materials['M_Asphalt']
+asphalt_path = mat_dest + '/M_Asphalt_Tibbetts'
+asphalt = assets.load_asset(asphalt_path) if assets.does_asset_exist(asphalt_path) else tools.create_asset('M_Asphalt_Tibbetts', mat_dest, u.Material, u.MaterialFactoryNew())
+asphalt.set_editor_property('two_sided', True)
 edit.delete_all_material_expressions(asphalt)
 base = edit.create_material_expression(asphalt, u.MaterialExpressionConstant3Vector, -700, 0)
 base.set_editor_property('constant', u.LinearColor(0.11, 0.113, 0.12, 1))
