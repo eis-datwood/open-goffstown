@@ -154,10 +154,9 @@ def make_site(address, cell, cx, cy, yaw):
         row(0, u, v, h, 1, i)                                              # stone wall chunks, 1.1 m each
     for i, (u, v, h, _) in enumerate(pieces(wall, 1.15)):
         row(1, u, v, h, 120, i)                              # clipped boxwood on the wall
-    for off in (0.8, 1.6):
-        bed = max((wall.offset_curve(off), wall.offset_curve(-off)), key=lambda c: c.interpolate(.5, normalized=True).distance(Point(0, 0)))
-        for u, v, h, _ in pieces(bed, 0.8):
-            row(6, u, v, h)                                                # mulch tiles in front of the wall
+    bed = max((wall.offset_curve(1.1), wall.offset_curve(-1.1)), key=lambda c: c.interpolate(.5, normalized=True).distance(Point(0, 0)))
+    for u, v, h, _ in pieces(bed, 0.6):
+        row(6, u, v, h)                                                    # mulch strip centre line, 1.6 m wide
     for u, v, h, _ in pieces(fence, 2.4):
         # The rails face the house, away from the road: flip the panel when its back side faces out.
         r = math.radians(h)

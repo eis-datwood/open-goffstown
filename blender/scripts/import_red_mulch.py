@@ -49,6 +49,7 @@ for kind, prop, y, sampler, pin in (('BaseColor', u.MaterialProperty.MP_BASE_COL
     node.set_editor_property('sampler_type', sampler)
     edit.connect_material_expressions(uv, '', node, 'UVs')
     edit.connect_material_property(node, pin, prop)
+mat.set_editor_property('two_sided', True)
 edit.recompile_material(mat)
 assets.save_loaded_asset(mat, False)
 print('MULCHCHECK saved')

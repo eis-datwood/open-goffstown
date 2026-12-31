@@ -399,10 +399,6 @@ for z in (0.25, 1.25):
     box(f'Prop_Fence_Rail_{z}', 'M_Fence_Navy', -1.2, 1.2, 0.02, 0.07, z, z + 0.1)
 box('Prop_Fence_Post', 'M_Fence_Navy', 1.14, 1.26, -0.07, 0.09, -0.6, 1.85)
 
-# Mulch tile, 0.9 m square, laid in rows in front of the wall. The game tilts each to the ground and gives it the
-# project's mulch material.
-box('Prop_Mulch_Bed', 'M_Mulch', -0.45, 0.45, -0.45, 0.45, -0.06, 0.03)
-
 cylinder('Prop_Hydrant_Body', 'M_Hydrant_Red', 0, 0, -0.3, 0.55, 0.13)
 cylinder('Prop_Hydrant_Cap', 'M_Hydrant_Yellow', 0, 0, 0.55, 0.72, 0.15)
 box('Prop_Hydrant_Nozzle', 'M_Hydrant_Red', -0.24, 0.24, -0.06, 0.06, 0.25, 0.37)

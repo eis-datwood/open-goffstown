@@ -1,5 +1,6 @@
 #include "ColonialHouse.h"
 #include "MapFeatures.h"
+#include "ProceduralMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "EngineUtils.h"
@@ -41,7 +42,7 @@ namespace
         case 1: Path = TEXT("/Game/Utility/Boxwood/SM_Boxwood.SM_Boxwood"); break;
         default:
         {
-            static const TCHAR* const Names[] = { TEXT("Fence"), TEXT("Hydrant"), TEXT("Bollard"), TEXT("Stop"), TEXT("Mulch") };
+            static const TCHAR* const Names[] = { TEXT("Fence"), TEXT("Hydrant"), TEXT("Bollard"), TEXT("Stop") };
             Path = FString::Printf(TEXT("/Game/OpenGoffstown/Buildings/1-tibbetts-hill-rd/SM_Tibbetts%s.SM_Tibbetts%s"),Names[P.Kind-2],Names[P.Kind-2]);
         }
         }
@@ -93,6 +94,7 @@ namespace
         for (const FSiteProp& P : SiteProps)
         {
             if (P.CellX != Cell.X || P.CellY != Cell.Y) continue;
+            if (P.Kind == 6) continue;   // the mulch strip is built below
             UStaticMesh* Mesh = PropMesh(P);
             if (!Mesh) continue;
             const double Half = P.Kind == 0 ? 55. : P.Kind == 2 ? 120. : 0.;
@@ -118,16 +120,7 @@ namespace
                 break;
             default: break;
             }
-            FRotator Turn(Pitch,P.Yaw + (P.Kind == 0 ? 180. : 0.),0);
-            if (P.Kind == 6)
-            {
-                // A mulch tile lies flat on the ground under it: tilt it to the surface normal from three samples.
-                double Ahead = Mid, Aside = Mid;
-                GroundZ(World,P.X + 40,P.Y,Ahead);
-                GroundZ(World,P.X,P.Y + 40,Aside);
-                const FVector Normal = FVector(-(Ahead - Mid)/40.,-(Aside - Mid)/40.,1.).GetSafeNormal();
-                Turn = FRotationMatrix::MakeFromZX(Normal,FVector(Along.X,Along.Y,0)).Rotator();
-            }
+            const FRotator Turn(Pitch,P.Yaw + (P.Kind == 0 ? 180. : 0.),0);
             auto* Piece = NewObject<UStaticMeshComponent>(Owner,*FString::Printf(TEXT("Site%d"),Serial++));
             Piece->SetStaticMesh(Mesh);
             Piece->SetMobility(EComponentMobility::Movable);
@@ -136,6 +129,48 @@ namespace
             Piece->RegisterComponent();
             // The scan has one finished face. It is turned to face the road, which lies on the wall's local -Y side.
             Piece->SetWorldTransform(FTransform(Turn,At,Scale));
+        }
+
+        // The mulch bed is one mesh draped on the ground: a grid of points across the strip, each set 1.5 cm above
+        // the terrain under it, so the bed bends with the slope instead of lying in flat tiles.
+        TArray<FVector> Verts; TArray<FVector2D> UVs; TArray<int32> Tris;
+        constexpr int32 Across = 9;
+        const double Half = 80.;
+        int32 Rows = 0;
+        for (const FSiteProp& P : SiteProps)
+        {
+            if (P.Kind != 6 || P.CellX != Cell.X || P.CellY != Cell.Y) continue;
+            const double A = FMath::DegreesToRadians(P.Yaw);
+            const FVector2D Side(-FMath::Sin(A),FMath::Cos(A));
+            for (int32 I=0;I<Across;++I)
+            {
+                const double Off = -Half + Half*2*I/(Across - 1);
+                const double X = P.X + Side.X*Off, Y = P.Y + Side.Y*Off;
+                double Z = 0;
+                if (!GroundZ(World,X,Y,Z)) Z = Verts.Num() ? Verts.Last().Z : 0;
+                Verts.Add(FVector(X,Y,Z + 1.5));
+                UVs.Add(FVector2D(X,Y)/60.);
+            }
+            if (Rows++ > 0)
+                for (int32 I=0;I<Across - 1;++I)
+                {
+                    const int32 A0 = (Rows - 2)*Across + I, B0 = (Rows - 1)*Across + I;
+                    Tris.Append({A0,B0,A0 + 1, A0 + 1,B0,B0 + 1});
+                }
+        }
+        if (Rows > 1)
+        {
+            if (UMaterialInterface* Mulch = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Utility/RedMulch/M_RedMulch.M_RedMulch")))
+            {
+                TArray<FVector> Normals; Normals.Init(FVector::UpVector,Verts.Num());
+                auto* Bed = NewObject<UProceduralMeshComponent>(Owner,TEXT("MulchBed"));
+                Bed->SetupAttachment(Owner->GetRootComponent());
+                Bed->RegisterComponent();
+                Bed->CreateMeshSection(0,Verts,Tris,Normals,UVs,TArray<FColor>(),TArray<FProcMeshTangent>(),false);
+                Bed->SetMaterial(0,Mulch);
+                Bed->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+                Bed->SetWorldTransform(FTransform::Identity);
+            }
         }
     }
 }
