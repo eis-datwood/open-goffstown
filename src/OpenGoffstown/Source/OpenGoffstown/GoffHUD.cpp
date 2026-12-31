@@ -312,6 +312,7 @@ void AGoffHUD::DrawHUD()
 }
 
 #include "GoffMenu.h"
+#include "TownPosts.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/Texture2D.h"
 #include "Widgets/Input/SEditableTextBox.h"
@@ -577,7 +578,7 @@ void AGoffController::PlayerTick(float DeltaSeconds)
                             // Zoom about the cursor.
                             const FVector2D Half(W*.5,H*.5);
                             const FVector2D Under=GI->AtlasCenter+(Mouse-Half)/GI->AtlasScale;
-                            GI->AtlasScale=FMath::Clamp(GI->AtlasScale*FMath::Pow(1.25,Wheel),.0004,.03);
+                            GI->AtlasScale=FMath::Clamp(GI->AtlasScale*FMath::Pow(1.25,Wheel),.0004,.05);
                             GI->AtlasCenter=Under-(Mouse-Half)/GI->AtlasScale;
                         }
                     }
@@ -702,6 +703,10 @@ void AGoffHUD::DrawPlayerList()
 void AGoffHUD::DrawSheets(FVector2D Screen,FVector2D Size,FVector2D Origin,double Scale)
 {
     constexpr double Edge=AMapBoundary::TileSize;
+    // Sharp sheets when zoomed in, light overview sheets for the corner map and wide views.
+    const bool Detail=Scale>=.006;
+    const int32 Res=Detail ? 2016 : 504;
+    if (Res!=SheetRes) { TownSheets.Empty(); SheetRes=Res; }
     const FVector2D End=Origin+Size/Scale;
     const FIntPoint First(FMath::FloorToInt(Origin.X/Edge+.5),FMath::FloorToInt(Origin.Y/Edge+.5));
     const FIntPoint Last(FMath::FloorToInt(End.X/Edge+.5),FMath::FloorToInt(End.Y/Edge+.5));
@@ -715,26 +720,15 @@ void AGoffHUD::DrawSheets(FVector2D Screen,FVector2D Size,FVector2D Origin,doubl
         if (!TownSheets.Contains(Cell))
         {
             auto& Sheet=TownSheets.Add(Cell,nullptr);
-            const FColor Palette[]={FColor(28,64,62),FColor(86,120,122),FColor(211,226,220),FColor(199,158,108)};
+            TArray<uint8> Rgb;
+            const FString File=FPaths::ProjectContentDir()/TEXT("OpenGoffstown/LocalGIS/Atlas")/
+                FString::Printf(TEXT("Tile_%d_%d%s.bin"),I,J,Detail ? TEXT("") : TEXT("_lo"));
+            if (!FFileHelper::LoadFileToArray(Rgb,*File) || Rgb.Num()!=Res*Res*3) continue;
             TArray<FColor> Pixels;
-            Pixels.Init(Palette[0],504*504);
-            if (Cell==FIntPoint::ZeroValue)
-            {
-                static const uint16 Runs[][4] = {
-#include "Minimap.inc"
-                };
-                for (const auto& Run:Runs)
-                    for (int K=Run[1]; K<Run[2]; ++K) Pixels[Run[0]*504+K]=Palette[Run[3]];
-            }
-            else
-            {
-                TArray<uint8> Indices;
-                const FString File=FPaths::ProjectContentDir()/TEXT("OpenGoffstown/LocalGIS/Atlas")/
-                    FString::Printf(TEXT("Tile_%d_%d.bin"),I,J);
-                if (!FFileHelper::LoadFileToArray(Indices,*File) || Indices.Num()!=Pixels.Num()) continue;
-                for (int K=0; K<Pixels.Num(); ++K) Pixels[K]=Palette[Indices[K]&3];
-            }
-            Sheet=UTexture2D::CreateTransient(504,504,PF_B8G8R8A8);
+            Pixels.SetNumUninitialized(Res*Res);
+            for (int32 K=0; K<Pixels.Num(); ++K) Pixels[K]=FColor(Rgb[K*3],Rgb[K*3+1],Rgb[K*3+2],255);
+            Sheet=UTexture2D::CreateTransient(Res,Res,PF_B8G8R8A8);
+            Sheet->Filter=TF_Bilinear;
             Sheet->AddressX=TA_Clamp;
             Sheet->AddressY=TA_Clamp;
             auto& Data=Sheet->GetPlatformData()->Mips[0].BulkData;
@@ -752,6 +746,54 @@ void AGoffHUD::DrawSheets(FVector2D Screen,FVector2D Size,FVector2D Origin,doubl
             const FVector2D Pos=Screen+(A-Origin)*Scale;
             DrawTexture(Sheet,Pos.X,Pos.Y,Scale*Extent.X,Scale*Extent.Y,UV.X,UV.Y,Extent.X/Edge,Extent.Y/Edge);
         }
+    }
+}
+
+namespace
+{
+    struct FAddress { FString Text; FVector2D At; };
+    struct FStreet { FString Name; FVector2D At; };
+
+    // Every mailbox in the town, as "number street", plus one label spot per street.
+    const TArray<FAddress>& Addresses()
+    {
+        static const TArray<FAddress> Table=[]{
+            TArray<FAddress> Result;
+            struct FPilot { const TCHAR* Number; double X,Y,Yaw; };
+            constexpr FPilot Pilot[]={
+#include "Mailboxes.inc"
+            };
+            for (const auto& P : Pilot) Result.Add({FString(P.Number)+TEXT(" Alene Lane"),FVector2D(P.X,P.Y)});
+            for (const auto& P : TownPosts) Result.Add({FString(P.Number)+TEXT(" ")+P.Street,FVector2D(P.X,P.Y)});
+            return Result;
+        }();
+        return Table;
+    }
+
+    const TArray<FStreet>& Streets()
+    {
+        static const TArray<FStreet> Table=[]{
+            TMap<FString,TArray<FVector2D>> Groups;
+            for (const auto& A : Addresses())
+            {
+                FString Number,Name;
+                A.Text.Split(TEXT(" "),&Number,&Name);
+                Groups.FindOrAdd(Name).Add(A.At);
+            }
+            TArray<FStreet> Result;
+            for (const auto& Group : Groups)
+            {
+                FVector2D Mean=FVector2D::ZeroVector;
+                for (const auto& P : Group.Value) Mean+=P;
+                Mean/=Group.Value.Num();
+                // The mean can fall off a curved street: label the mailbox nearest to it.
+                FVector2D Best=Group.Value[0];
+                for (const auto& P : Group.Value) if (FVector2D::DistSquared(P,Mean)<FVector2D::DistSquared(Best,Mean)) Best=P;
+                Result.Add({Group.Key,Best});
+            }
+            return Result;
+        }();
+        return Table;
     }
 }
 
@@ -776,6 +818,56 @@ bool AGoffHUD::DrawAtlas()
         if (!OnScreen(Dot)) continue;
         DrawRect(FLinearColor(.1,.8,1),Dot.X-5,Dot.Y-5,10,10);
         DrawText(It->GetPlayerState()->GetPlayerName(),FLinearColor::White,Dot.X+8,Dot.Y-8,Font,1.f);
+    }
+    auto Label=[&](const FString& Text,FVector2D At,FLinearColor Color,float TextScale)
+    {
+        float TW,TH;
+        GetTextSize(Text,TW,TH,Font,TextScale);
+        At.X-=TW*.5f;
+        At.Y-=TH*.5f;
+        DrawText(Text,FLinearColor::Black,At.X+1.5f,At.Y+1.5f,Font,TextScale);
+        DrawText(Text,FLinearColor::Black,At.X-1.5f,At.Y-1.5f,Font,TextScale);
+        DrawText(Text,Color,At.X,At.Y,Font,TextScale);
+    };
+    if (Scale>=.0012)
+        for (const auto& S : Streets())
+        {
+            const auto At=Point(FVector(S.At.X,S.At.Y,0));
+            if (At.X>-200 && At.Y>-50 && At.X<W+200 && At.Y<H+50)
+                Label(S.Name,At+FVector2D(0,-16),FLinearColor(1,.95,.7),Scale>=.004 ? 1.3f : 1.f);
+        }
+    // Mailboxes: dots once zoomed in, numbers closer still, and a tooltip under the cursor.
+    const FAddress* Hover=nullptr;
+    float X,Y;
+    const bool HaveMouse=PlayerOwner && PlayerOwner->GetMousePosition(X,Y);
+    const FVector2D Mouse(X,Y);
+    double Nearest=24*24;
+    if (Scale>=.003)
+        for (const auto& A : Addresses())
+        {
+            const auto Dot=Point(FVector(A.At.X,A.At.Y,0));
+            if (!OnScreen(Dot)) continue;
+            DrawRect(FLinearColor::Black,Dot.X-4,Dot.Y-4,8,8);
+            DrawRect(FLinearColor(.95,.35,.3),Dot.X-3,Dot.Y-3,6,6);
+            if (Scale>=.012)
+            {
+                FString Number,Name;
+                A.Text.Split(TEXT(" "),&Number,&Name);
+                Label(Number,Dot+FVector2D(0,14),FLinearColor::White,1.f);
+            }
+            const double Gap=FVector2D::DistSquared(Dot,Mouse);
+            if (HaveMouse && Gap<Nearest) { Nearest=Gap; Hover=&A; }
+        }
+    if (Hover)
+    {
+        const auto Dot=Point(FVector(Hover->At.X,Hover->At.Y,0));
+        DrawRect(FLinearColor::White,Dot.X-6,Dot.Y-6,12,12);
+        DrawRect(FLinearColor(1,.35,.3),Dot.X-4,Dot.Y-4,8,8);
+        float TW,TH;
+        GetTextSize(Hover->Text,TW,TH,Font,1.5f);
+        const float BX=FMath::Clamp(Mouse.X+18,0.f,W-TW-24), BY=FMath::Clamp(Mouse.Y+18,0.f,H-TH-16);
+        DrawRect(FLinearColor(.01,.02,.04,.95f),BX,BY,TW+24,TH+14);
+        DrawText(Hover->Text,FLinearColor::White,BX+12,BY+7,Font,1.5f);
     }
     // Mountain View Middle School (the school corridor ends there).
     const auto School=Point(FVector(143600,150820,0));

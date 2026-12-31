@@ -80,4 +80,5 @@ private:
     void DrawSheets(FVector2D Screen,FVector2D Size,FVector2D Origin,double Scale);
     void DrawPlayerList();
     UPROPERTY(Transient) TMap<FIntPoint,TObjectPtr<UTexture2D>> TownSheets;
+    int32 SheetRes = 504;
 };
