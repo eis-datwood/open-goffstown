@@ -4,7 +4,7 @@
 
 ### 1 Tibbetts Hill Rd
 
-The corner house at the Tibbetts Hill bend is now a modeled cape instead of a plain shell: white clapboards and navy shutters, a hip-roofed west wing with a ribbon of windows, an entry portico with a dormer above it, an outside brick chimney and an open carport on the east side. Detailed houses in other terrain areas now appear and disappear with their tile. The corner now has the fieldstone wall with its clipped hedge, the navy fence along Center St, the hydrant, bollard and stop sign, and several large trees around the lot.
+The corner house at the Tibbetts Hill bend is now a modeled cape instead of a plain shell: white clapboards and navy shutters, a hip-roofed west wing with a ribbon of windows, an entry portico with a dormer above it, an outside brick chimney and an open carport on the east side. Detailed houses in other terrain areas now appear and disappear with their tile. The corner now has a mossy fieldstone wall with shrubs on top, the navy fence along Center St, the hydrant, bollard and stop sign, and several large trees around the lot. The wall, shrubs and fence are set piece by piece on the terrain, so they follow the slope instead of floating, and the stop sign's back no longer flickers.
 
 ### Town map
 

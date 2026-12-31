@@ -371,84 +371,53 @@ trim_board('Carport_Ledger', X1 - 0.02, X1 + 0.04, CY0 - 0.25, CY1 + 0.25, CZ_IN
 box('Paving_Carport', 'M_Asphalt', X1 + 0.05, CX1 + 0.3, Y0 + 0.1, CY1 + 0.3, -0.8, 0.03)
 
 
-# ---------------------------------------------------------------- site: wall, hedge, fence, hydrant, sign
-# site.json comes from gis/colonials.py: polylines in the house frame (metres, x right, y toward the road), laid
-# along the town's road edge. Blender's front is -Y, so y flips.
-import json as _json
+# ---------------------------------------------------------------- street props (exported one by one)
+# The wall, hedge and fence are placed in the game piece by piece so they follow the terrain, so the props are
+# modeled once at the origin, named Prop_<kind>_*. The export script writes each kind to its own mesh. Ground is
+# z = 0. The panel runs along X, the sign faces +X.
 from math import cos, sin, pi
-site_file = out/'site.json'
-if site_file.exists():
-    site = _json.loads(site_file.read_text())
 
-    def sweep(name, mat, path, profile):
-        """Extrude a closed (across, z) profile along a polyline (Blender x, y)."""
-        bm = bmesh.new()
-        rings = []
-        for i, (px, py) in enumerate(path):
-            ax, ay = path[max(i - 1, 0)]
-            bx, by = path[min(i + 1, len(path) - 1)]
-            tx, ty = bx - ax, by - ay
-            n = hypot(tx, ty) or 1.0
-            nx, ny = -ty/n, tx/n
-            rings.append([bm.verts.new((px + nx*a, py + ny*a, z)) for a, z in profile])
-        for i in range(len(rings) - 1):
-            for j in range(len(profile)):
-                k = (j + 1) % len(profile)
-                bm.faces.new([rings[i][j], rings[i][k], rings[i + 1][k], rings[i + 1][j]])
-        bm.faces.new(rings[0][::-1])
-        bm.faces.new(rings[-1])
-        return finish(name, bm, mat)
 
-    def flip(points):
-        return [(x, -y) for x, y in points]
+def cylinder(name, mat, x, y, z0, z1, radius, sides=14):
+    bm = bmesh.new()
+    bot = [bm.verts.new((x + radius*cos(2*pi*k/sides), y + radius*sin(2*pi*k/sides), z0)) for k in range(sides)]
+    top = [bm.verts.new((x + radius*cos(2*pi*k/sides), y + radius*sin(2*pi*k/sides), z1)) for k in range(sides)]
+    bm.faces.new(bot[::-1])
+    bm.faces.new(top)
+    for k in range(sides):
+        m = (k + 1) % sides
+        bm.faces.new([bot[k], bot[m], top[m], top[k]])
+    return finish(name, bm, mat)
 
-    wall = flip(site['wall'])
-    sweep('Site_Wall', 'M_Stone_Wall', wall, [(-0.38, -1.8), (0.38, -1.8), (0.34, 0.5), (-0.34, 0.5)])
-    sweep('Site_Hedge', 'M_Hedge_Green', wall, [(-0.6, 0.45), (0.6, 0.45), (0.6, 1.2), (0.48, 1.75), (0.22, 1.98),
-                                                  (-0.22, 1.98), (-0.48, 1.75), (-0.6, 1.2)])
-    fence = flip(site['fence'])
-    sweep('Site_Fence', 'M_Fence_Navy', fence, [(-0.03, -0.4), (0.03, -0.4), (0.03, 1.9), (-0.03, 1.9)])
-    sweep('Site_FenceRail', 'M_Fence_Navy', fence, [(0.03, 1.55), (0.1, 1.55), (0.1, 1.65), (0.03, 1.65)])
-    run = 0.0
-    for i in range(len(fence) - 1):
-        run += hypot(fence[i + 1][0] - fence[i][0], fence[i + 1][1] - fence[i][1])
-        if i % 3 == 0:
-            fx, fy = fence[i]
-            box(f'Site_FencePost_{i}', 'M_Fence_Navy', fx - 0.07, fx + 0.07, fy - 0.07, fy + 0.07, -0.4, 2.0)
 
-    def cylinder(name, mat, x, y, z0, z1, radius, sides=14):
-        bm = bmesh.new()
-        bot = [bm.verts.new((x + radius*cos(2*pi*k/sides), y + radius*sin(2*pi*k/sides), z0)) for k in range(sides)]
-        top = [bm.verts.new((x + radius*cos(2*pi*k/sides), y + radius*sin(2*pi*k/sides), z1)) for k in range(sides)]
-        bm.faces.new(bot[::-1])
-        bm.faces.new(top)
-        for k in range(sides):
-            m = (k + 1) % sides
-            bm.faces.new([bot[k], bot[m], top[m], top[k]])
-        return finish(name, bm, mat)
+# Fence panel, 2.4 m: 16 vertical boards with thin gaps, two rails on the back, a post at the +X end.
+# Its lower edge reaches 0.5 m below ground so a panel on a slope never floats.
+for k in range(16):
+    box(f'Prop_Fence_Board_{k}', 'M_Fence_Navy', -1.2 + k*0.15, -1.2 + k*0.15 + 0.14, -0.015, 0.015, -0.5, 1.7)
+for z in (0.25, 1.25):
+    box(f'Prop_Fence_Rail_{z}', 'M_Fence_Navy', -1.2, 1.2, 0.02, 0.07, z, z + 0.1)
+box('Prop_Fence_Post', 'M_Fence_Navy', 1.14, 1.26, -0.07, 0.09, -0.6, 1.85)
 
-    hx, hy = site['hydrant']
-    hy = -hy
-    cylinder('Site_Hydrant_Body', 'M_Hydrant_Red', hx, hy, -0.3, 0.55, 0.13)
-    cylinder('Site_Hydrant_Cap', 'M_Hydrant_Yellow', hx, hy, 0.55, 0.72, 0.15)
-    box('Site_Hydrant_Nozzle', 'M_Hydrant_Red', hx - 0.24, hx + 0.24, hy - 0.06, hy + 0.06, 0.25, 0.37)
-    bx, by = site['bollard']
-    cylinder('Site_Bollard', 'M_Hydrant_Red', bx, -by, -0.4, 1.25, 0.07)
-    sx, sy = site['stop']
-    sy = -sy
-    box('Site_StopPole', 'M_Pole_Gray', sx - 0.03, sx + 0.03, sy - 0.03, sy + 0.03, -0.5, 2.7)
-    # An octagon facing +X, toward traffic coming from the east on Tibbetts Hill Rd.
-    for name, mat, radius, dx in (('Site_StopBack', 'M_Sign_White', 0.38, 0.045), ('Site_StopFace', 'M_Sign_Red', 0.33, 0.06)):
-        bm = bmesh.new()
-        ring0 = [bm.verts.new((sx, sy + radius*cos(pi/8 + 2*pi*k/8), 2.35 + radius*sin(pi/8 + 2*pi*k/8))) for k in range(8)]
-        ring1 = [bm.verts.new((sx + dx, sy + radius*cos(pi/8 + 2*pi*k/8), 2.35 + radius*sin(pi/8 + 2*pi*k/8))) for k in range(8)]
-        bm.faces.new(ring0[::-1])
-        bm.faces.new(ring1)
-        for k in range(8):
-            m = (k + 1) % 8
-            bm.faces.new([ring0[k], ring0[m], ring1[m], ring1[k]])
-        finish(name, bm, mat)
-    box('Site_StopBar', 'M_Sign_White', sx + 0.055, sx + 0.07, sy - 0.2, sy + 0.2, 2.31, 2.39)
+cylinder('Prop_Hydrant_Body', 'M_Hydrant_Red', 0, 0, -0.3, 0.55, 0.13)
+cylinder('Prop_Hydrant_Cap', 'M_Hydrant_Yellow', 0, 0, 0.55, 0.72, 0.15)
+box('Prop_Hydrant_Nozzle', 'M_Hydrant_Red', -0.24, 0.24, -0.06, 0.06, 0.25, 0.37)
+cylinder('Prop_Bollard_Post', 'M_Hydrant_Red', 0, 0, -0.4, 1.25, 0.07)
+
+# Stop sign facing +X: pole, a white plate whose back face is the only surface on that side, a red face on top
+# of the plate and a white bar. The faces never share a plane.
+box('Prop_Stop_Pole', 'M_Pole_Gray', -0.12, -0.06, -0.03, 0.03, -0.5, 2.7)
+for name, mat, radius, x0, x1 in (('Prop_Stop_Plate', 'M_Sign_White', 0.38, -0.04, 0.0),
+                                  ('Prop_Stop_Face', 'M_Sign_Red', 0.33, 0.0, 0.012)):
+    bm = bmesh.new()
+    ring0 = [bm.verts.new((x0, radius*cos(pi/8 + 2*pi*k/8), 2.35 + radius*sin(pi/8 + 2*pi*k/8))) for k in range(8)]
+    ring1 = [bm.verts.new((x1, radius*cos(pi/8 + 2*pi*k/8), 2.35 + radius*sin(pi/8 + 2*pi*k/8))) for k in range(8)]
+    bm.faces.new(ring0[::-1])
+    bm.faces.new(ring1)
+    for k in range(8):
+        m = (k + 1) % 8
+        bm.faces.new([ring0[k], ring0[m], ring1[m], ring1[k]])
+    finish(name, bm, mat)
+box('Prop_Stop_Bar', 'M_Sign_White', 0.012, 0.02, -0.2, 0.2, 2.31, 2.39)
 
 bpy.ops.wm.save_as_mainfile(filepath=str(out/'house.blend'))
 print('SAVED', out/'house.blend', len(coll.objects), 'objects')
