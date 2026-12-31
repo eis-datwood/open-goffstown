@@ -362,7 +362,7 @@ void AGoffController::UpdateHint(const FText& Text)
     FString Hint = TEXT("SESSION     Enter to send     / commands     Esc to close");
     if (Typed.StartsWith(TEXT("/")))
     {
-        Hint = TEXT("/give    /spawn    /tp    ") + Usage + TEXT("    /timeset 2100");
+        Hint = TEXT("/give    /spawn    /tp    /pos    ") + Usage + TEXT("    /timeset 2100");
         for (const FString Cmd : {FString(TEXT("/give")),FString(TEXT("/spawn"))})
         {
             if (Typed.Len()>1 && Cmd.StartsWith(Typed) && Cmd!=Typed)
@@ -632,6 +632,18 @@ void AGoffController::ServerChat_Implementation(const FString& Body)
         if (Words.Num() && Words[0]==TEXT("/tp"))
         {
             RequestTravel(Message.Mid(3));
+            return;
+        }
+        if (Words.Num() && Words[0] == TEXT("/pos"))
+        {
+            // World position in centimeters, as the map data and the placement tables use it.
+            if (APawn* Body = GetPawn())
+            {
+                const FVector At = Body->GetActorLocation();
+                const FIntPoint Tile(FMath::FloorToInt(At.X/100800. + .5),FMath::FloorToInt(At.Y/100800. + .5));
+                ClientChat(FString::Printf(TEXT("pos  X=%.0f  Y=%.0f  Z=%.0f  yaw=%.0f  tile %d,%d"),At.X,At.Y,At.Z,Body->GetActorRotation().Yaw,Tile.X,Tile.Y));
+            }
+            else ClientChat(TEXT("No position: you have no body right now."));
             return;
         }
         if (Words.Num() && Words[0] == TEXT("/timeset"))
