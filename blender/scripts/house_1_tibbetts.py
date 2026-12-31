@@ -32,6 +32,14 @@ PALETTE = {
     'M_Brick_Red': (0.20, 0.055, 0.04),
     'M_Granite': (0.28, 0.29, 0.30),
     'M_Asphalt': (0.045, 0.045, 0.048),
+    'M_Stone_Wall': (0.17, 0.14, 0.10),
+    'M_Hedge_Green': (0.012, 0.05, 0.012),
+    'M_Fence_Navy': (0.01, 0.02, 0.05),
+    'M_Sign_Red': (0.5, 0.02, 0.02),
+    'M_Sign_White': (0.8, 0.8, 0.8),
+    'M_Hydrant_Red': (0.4, 0.02, 0.02),
+    'M_Hydrant_Yellow': (0.5, 0.35, 0.02),
+    'M_Pole_Gray': (0.12, 0.12, 0.12),
 }
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -361,6 +369,86 @@ trim_board('Carport_Ledger', X1 - 0.02, X1 + 0.04, CY0 - 0.25, CY1 + 0.25, CZ_IN
 # the photos show solid asphalt. The slab reaches 0.8 m below the entry grade so it follows a gentle slope and
 # stands 3 cm above it so it never fights the ground underneath.
 box('Paving_Carport', 'M_Asphalt', X1 + 0.05, CX1 + 0.3, Y0 + 0.1, CY1 + 0.3, -0.8, 0.03)
+
+
+# ---------------------------------------------------------------- site: wall, hedge, fence, hydrant, sign
+# site.json comes from gis/colonials.py: polylines in the house frame (metres, x right, y toward the road), laid
+# along the town's road edge. Blender's front is -Y, so y flips.
+import json as _json
+from math import cos, sin, pi
+site_file = out/'site.json'
+if site_file.exists():
+    site = _json.loads(site_file.read_text())
+
+    def sweep(name, mat, path, profile):
+        """Extrude a closed (across, z) profile along a polyline (Blender x, y)."""
+        bm = bmesh.new()
+        rings = []
+        for i, (px, py) in enumerate(path):
+            ax, ay = path[max(i - 1, 0)]
+            bx, by = path[min(i + 1, len(path) - 1)]
+            tx, ty = bx - ax, by - ay
+            n = hypot(tx, ty) or 1.0
+            nx, ny = -ty/n, tx/n
+            rings.append([bm.verts.new((px + nx*a, py + ny*a, z)) for a, z in profile])
+        for i in range(len(rings) - 1):
+            for j in range(len(profile)):
+                k = (j + 1) % len(profile)
+                bm.faces.new([rings[i][j], rings[i][k], rings[i + 1][k], rings[i + 1][j]])
+        bm.faces.new(rings[0][::-1])
+        bm.faces.new(rings[-1])
+        return finish(name, bm, mat)
+
+    def flip(points):
+        return [(x, -y) for x, y in points]
+
+    wall = flip(site['wall'])
+    sweep('Site_Wall', 'M_Stone_Wall', wall, [(-0.38, -1.8), (0.38, -1.8), (0.34, 0.5), (-0.34, 0.5)])
+    sweep('Site_Hedge', 'M_Hedge_Green', wall, [(-0.6, 0.45), (0.6, 0.45), (0.6, 1.2), (0.48, 1.75), (0.22, 1.98),
+                                                  (-0.22, 1.98), (-0.48, 1.75), (-0.6, 1.2)])
+    fence = flip(site['fence'])
+    sweep('Site_Fence', 'M_Fence_Navy', fence, [(-0.03, -0.4), (0.03, -0.4), (0.03, 1.9), (-0.03, 1.9)])
+    sweep('Site_FenceRail', 'M_Fence_Navy', fence, [(0.03, 1.55), (0.1, 1.55), (0.1, 1.65), (0.03, 1.65)])
+    run = 0.0
+    for i in range(len(fence) - 1):
+        run += hypot(fence[i + 1][0] - fence[i][0], fence[i + 1][1] - fence[i][1])
+        if i % 3 == 0:
+            fx, fy = fence[i]
+            box(f'Site_FencePost_{i}', 'M_Fence_Navy', fx - 0.07, fx + 0.07, fy - 0.07, fy + 0.07, -0.4, 2.0)
+
+    def cylinder(name, mat, x, y, z0, z1, radius, sides=14):
+        bm = bmesh.new()
+        bot = [bm.verts.new((x + radius*cos(2*pi*k/sides), y + radius*sin(2*pi*k/sides), z0)) for k in range(sides)]
+        top = [bm.verts.new((x + radius*cos(2*pi*k/sides), y + radius*sin(2*pi*k/sides), z1)) for k in range(sides)]
+        bm.faces.new(bot[::-1])
+        bm.faces.new(top)
+        for k in range(sides):
+            m = (k + 1) % sides
+            bm.faces.new([bot[k], bot[m], top[m], top[k]])
+        return finish(name, bm, mat)
+
+    hx, hy = site['hydrant']
+    hy = -hy
+    cylinder('Site_Hydrant_Body', 'M_Hydrant_Red', hx, hy, -0.3, 0.55, 0.13)
+    cylinder('Site_Hydrant_Cap', 'M_Hydrant_Yellow', hx, hy, 0.55, 0.72, 0.15)
+    box('Site_Hydrant_Nozzle', 'M_Hydrant_Red', hx - 0.24, hx + 0.24, hy - 0.06, hy + 0.06, 0.25, 0.37)
+    bx, by = site['bollard']
+    cylinder('Site_Bollard', 'M_Hydrant_Red', bx, -by, -0.4, 1.25, 0.07)
+    sx, sy = site['stop']
+    sy = -sy
+    box('Site_StopPole', 'M_Pole_Gray', sx - 0.03, sx + 0.03, sy - 0.03, sy + 0.03, -0.5, 2.7)
+    # An octagon facing +X, toward traffic coming from the east on Tibbetts Hill Rd.
+    for name, mat, radius, dx in (('Site_StopBack', 'M_Sign_White', 0.38, 0.045), ('Site_StopFace', 'M_Sign_Red', 0.33, 0.06)):
+        bm = bmesh.new()
+        ring0 = [bm.verts.new((sx, sy + radius*cos(pi/8 + 2*pi*k/8), 2.35 + radius*sin(pi/8 + 2*pi*k/8))) for k in range(8)]
+        ring1 = [bm.verts.new((sx + dx, sy + radius*cos(pi/8 + 2*pi*k/8), 2.35 + radius*sin(pi/8 + 2*pi*k/8))) for k in range(8)]
+        bm.faces.new(ring0[::-1])
+        bm.faces.new(ring1)
+        for k in range(8):
+            m = (k + 1) % 8
+            bm.faces.new([ring0[k], ring0[m], ring1[m], ring1[k]])
+        finish(name, bm, mat)
+    box('Site_StopBar', 'M_Sign_White', sx + 0.055, sx + 0.07, sy - 0.2, sy + 0.2, 2.31, 2.39)
 
 bpy.ops.wm.save_as_mainfile(filepath=str(out/'house.blend'))
 print('SAVED', out/'house.blend', len(coll.objects), 'objects')

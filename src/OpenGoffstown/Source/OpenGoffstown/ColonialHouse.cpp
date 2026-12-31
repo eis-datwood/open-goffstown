@@ -1,4 +1,5 @@
 #include "ColonialHouse.h"
+#include "MapFeatures.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "EngineUtils.h"
@@ -18,6 +19,11 @@ namespace
     };
     const FLook Looks[] = {
 #include "Colonials.inc"
+    };
+    // Trees around modeled houses (SiteTrees.inc): tile cell, centre in cm, species, height in cm, yaw.
+    struct FSiteTree { int32 CellX, CellY; double X, Y; int32 Species; double Height, Yaw; };
+    const FSiteTree SiteTrees[] = {
+#include "SiteTrees.inc"
     };
 }
 
@@ -87,6 +93,10 @@ void AColonialHouse::SpawnTile(UWorld* World,FIntPoint Cell,bool bOpen)
             Here.Add(House);
         }
     }
+    for (const FSiteTree& Tree : SiteTrees)
+        if (Tree.CellX == Cell.X && Tree.CellY == Cell.Y)
+            for (TActorIterator<AForest> Forest(World); Forest; ++Forest)
+                Forest->PlantSite(Cell,Tree.Species,Tree.X,Tree.Y,Tree.Height,Tree.Yaw);
 }
 
 void AColonialHouse::BeginPlay()

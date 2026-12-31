@@ -84,6 +84,8 @@ public:
     // Add one tree by hand (species 0 pine, 1 aspen, 2 oak). It joins the same instanced stands as the
     // woodland, so thousands of trees stay a handful of draw calls. NearZ says where the ground should be.
     void Plant(int32 Species,double X,double Y,double NearZ,double Height,double Yaw);
+    // One tree for a modeled house's grounds. It belongs to Cell's stands, so it goes when that tile unloads.
+    void PlantSite(FIntPoint Cell,int32 Species,double X,double Y,double Height,double Yaw);
 private:
     UPROPERTY() TArray<TObjectPtr<class UInstancedStaticMeshComponent>> Stands;
     TMultiMap<FIntPoint,TWeakObjectPtr<UInstancedStaticMeshComponent>> TileStands;
