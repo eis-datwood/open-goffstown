@@ -134,14 +134,14 @@ Keep hand-authored interiors and entrances separate from generated footprints so
 
 Open Settings > Graphics from the main menu or press Escape during play, including from a vehicle. The driver releases throttle and steering and applies the handbrake while the menu is open. The simulation continues.
 
-| Preset | Render scale | Forest distance | Frame limit |
+| Preset | Render scale | Draw distance | Frame limit |
 |---|---|---|---|
-| Low | 60% | 150 m | 30 FPS |
-| Medium | 75% | 300 m | Unlimited |
-| High | 90% | 600 m | Unlimited |
-| Full | 100% | Full | Unlimited |
+| Low | 60% | 300 m | 30 FPS |
+| Medium | 75% | 600 m | Unlimited |
+| High | 90% | 1200 m | Unlimited |
+| Full | 100% | Unlimited | Unlimited |
 
-Start with Low on a laptop. Adjusting a row selects Custom. Apply and save keeps a custom mix available when switching between presets. The distance setting also controls Unreal view distance quality. The meter values apply to tree instances. Game simulation and collision remain unchanged.
+Start with Low on a laptop. Adjusting a row selects Custom. Apply and save keeps a custom mix available when switching between presets. The Draw distance slider (100 m to 1500 m, or Unlimited) sets the cull distance of trees and of meshes in streamed terrain tiles, except the very large ones such as the ground, and also sets Unreal view distance quality. Game simulation and collision remain unchanged.
 
 Graphics and control preferences share %LOCALAPPDATA%/OpenGoffstown/Preferences/settings.ini. On first run the game imports Saved/Goff/settings.ini if it is still available. The launcher can remove legacy preferences before the new game runs, so back them up before updating from 0.1.1.
 

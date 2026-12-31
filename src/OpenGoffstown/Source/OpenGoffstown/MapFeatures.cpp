@@ -224,7 +224,7 @@ void AMapBoundary::UpdateStreaming()
         Level->SetShouldBeVisible(Near);
         const bool Open=Near && Level->IsLevelVisible();
         if (Open==VisibleTiles.Contains(Pair.Key)) continue;
-        if (Open) VisibleTiles.Add(Pair.Key);
+        if (Open) { VisibleTiles.Add(Pair.Key); GoffSettings::ApplyDrawDistance(Level->GetLoadedLevel()); }
         else VisibleTiles.Remove(Pair.Key);
         for (TActorIterator<AForest> Forest(GetWorld()); Forest; ++Forest)
             Forest->StreamTrees(Pair.Key,Open);
