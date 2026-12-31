@@ -100,6 +100,7 @@ SITES = {
         trees=[(1.2, 7.5, 2, 17.0), (-6.5, 6.5, 2, 13.0), (11.8, 7.5, 2, 8.0), (13.8, 9.0, 2, 7.0),
                (-12.5, 1.5, 2, 12.0)],
         wall_x=(-13.0, -4.0), wall_inset=3.0, fence_x=-16.3, fence_inset=3.6, fence_y=(1.0, -22.0),
+        boulders=[(-5.0, 22.8, 100, 1, 20), (-2.0, 22.0, 35, 0, 70), (0.9, 21.6, 28, 0, 140), (-8.2, 21.9, 30, 0, 250)],
         hydrant_x=-8.5, bollard_x=-6.9, stop=(-4.2, 0.9)),
 }
 
@@ -163,6 +164,8 @@ def make_site(address, cell, cx, cy, yaw):
         if (math.sin(r)*u - math.cos(r)*v) > 0:
             h += 180
         row(2, u, v, h)
+    for u, v, size, rolled, turn in site["boulders"]:
+        row(7, u, v, turn, size, rolled)                                   # boulders across the road (size in percent)
     row(3, *street(site["hydrant_x"], 1.3), 0)
     row(4, *street(site["bollard_x"], 1.3), 0)
     row(5, *street(site["stop"][0], 1.5), 0)

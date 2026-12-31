@@ -27,7 +27,8 @@ namespace
 #include "SiteTrees.inc"
     };
     // Street props around modeled houses (SiteProps.inc): tile cell, kind, centre in cm, yaw, size, variant.
-    // Kinds: 0 stone wall, 1 boxwood (size = height in cm), 2 fence panel, 3 hydrant, 4 bollard, 5 stop sign, 6 mulch.
+    // Kinds: 0 stone wall, 1 boxwood (size = height in cm), 2 fence panel, 3 hydrant, 4 bollard, 5 stop sign, 6 mulch,
+    // 7 boulder (size = percent, variant 1 = on its side).
     // Each piece is set on the ground where it stands, so the line follows a sloping lot.
     struct FSiteProp { int32 CellX, CellY, Kind; double X, Y, Yaw, Size; int32 Variant; };
     const FSiteProp SiteProps[] = {
@@ -40,6 +41,7 @@ namespace
         {
         case 0: Path = FString::Printf(TEXT("/Game/Utility/StoneWall/SM_StoneWall_%d.SM_StoneWall_%d"),P.Variant % 4,P.Variant % 4); break;
         case 1: Path = TEXT("/Game/Utility/Boxwood/SM_Boxwood.SM_Boxwood"); break;
+        case 7: Path = TEXT("/Game/Utility/Boulder/SM_Boulder.SM_Boulder"); break;
         default:
         {
             static const TCHAR* const Names[] = { TEXT("Fence"), TEXT("Hydrant"), TEXT("Bollard"), TEXT("Stop") };
@@ -111,6 +113,7 @@ namespace
             if (P.Kind == 2) Mid = FMath::Min(Mid,FMath::Min(Front,Back));
             const double Pitch = bSlope && Half > 0 ? FMath::Clamp(FMath::RadiansToDegrees(FMath::Atan2(Front - Back,Half*2)),-12.,12.) : 0.;
             FVector Scale(1), At(P.X,P.Y,Mid);
+            FRotator Turn(Pitch,P.Yaw + (P.Kind == 0 ? 180. : 0.),0);
             switch (P.Kind)
             {
             case 0: Scale = FVector(1,.45,.45); At.Z = (bWall ? WallTop(P) : Mid) - 40; break;   // the 2.1 m scan squeezed to a 95 cm wall
@@ -118,9 +121,17 @@ namespace
                 Scale = FVector(P.Size/FMath::Max(1.,Mesh->GetBounds().BoxExtent.Z*2));
                 At.Z = (bWall ? WallTop(P) : Mid) + 50;
                 break;
+            case 7:
+            {
+                // A boulder stands on its side when Variant is 1 (the tall one), and is sunk a quarter of its height into the ground.
+                const double K = P.Size/100.;
+                Scale = FVector(K);
+                if (P.Variant) { Turn.Roll = 90; At.Z = Mid + 121*K - 30*K; }
+                else At.Z = Mid - 8*K - 10*K;
+                break;
+            }
             default: break;
             }
-            const FRotator Turn(Pitch,P.Yaw + (P.Kind == 0 ? 180. : 0.),0);
             auto* Piece = NewObject<UStaticMeshComponent>(Owner,*FString::Printf(TEXT("Site%d"),Serial++));
             Piece->SetStaticMesh(Mesh);
             Piece->SetMobility(EComponentMobility::Movable);
