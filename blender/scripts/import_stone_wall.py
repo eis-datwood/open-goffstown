@@ -39,6 +39,7 @@ for prop, kind, y, sampler in ((u.MaterialProperty.MP_BASE_COLOR, 'BaseColor', -
     node.set_editor_property('texture', tex[kind])
     node.set_editor_property('sampler_type', sampler)
     edit.connect_material_property(node, 'RGB' if kind != 'Roughness' else 'R', prop)
+mat.set_editor_property('two_sided', True)
 edit.recompile_material(mat)
 assets.save_loaded_asset(mat, False)
 

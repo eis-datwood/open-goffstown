@@ -43,7 +43,7 @@ edit.recompile_material(mat)
 assets.save_loaded_asset(mat, False)
 
 task = u.AssetImportTask()
-task.filename = os.path.join(src, 'Boxwood_wfypfa3ha_High_wfypfa3ha_VarD_LOD3.fbx')   # the clipped cube
+task.filename = os.path.join(src, 'Boxwood_wfypfa3ha_High_wfypfa3ha_VarD_LOD2.fbx')   # the clipped cube
 task.destination_path = dest
 task.destination_name = 'SM_Boxwood'
 task.automated = task.replace_existing = True

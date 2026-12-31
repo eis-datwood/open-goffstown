@@ -79,7 +79,9 @@ namespace
                 if (!GroundZ(World,P.X + Along.X*Half,P.Y + Along.Y*Half,Front)) Front = Mid;
                 if (!GroundZ(World,P.X - Along.X*Half,P.Y - Along.Y*Half,Back)) Back = Mid;
             }
-            const double Pitch = Half > 0 ? FMath::Clamp(FMath::RadiansToDegrees(FMath::Atan2(Front - Back,Half*2)),-12.,12.) : 0.;
+            const bool bSlope = P.Kind == 0 || P.Kind == 6;   // a fence stays level, stepped to the lowest ground under each panel
+            if (P.Kind == 2) Mid = FMath::Min(Mid,FMath::Min(Front,Back));
+            const double Pitch = bSlope && Half > 0 ? FMath::Clamp(FMath::RadiansToDegrees(FMath::Atan2(Front - Back,Half*2)),-12.,12.) : 0.;
             FVector Scale(1), At(P.X,P.Y,Mid);
             switch (P.Kind)
             {
@@ -96,7 +98,8 @@ namespace
             Piece->SetCollisionProfileName(P.Kind == 1 || P.Kind == 6 ? TEXT("NoCollision") : TEXT("BlockAll"));
             Piece->SetupAttachment(Owner->GetRootComponent());
             Piece->RegisterComponent();
-            Piece->SetWorldTransform(FTransform(FRotator(Pitch,P.Yaw,0),At,Scale));
+            // The scan has one finished face. It is turned to face the road, which lies on the wall's local -Y side.
+            Piece->SetWorldTransform(FTransform(FRotator(Pitch,P.Yaw + (P.Kind == 0 ? 180. : 0.),0),At,Scale));
         }
     }
 }
