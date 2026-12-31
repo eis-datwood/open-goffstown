@@ -11,6 +11,7 @@ namespace
     struct FLook
     {
         const TCHAR* Address;
+        int32 CellX, CellY;   // streamed tile that holds the house, (0,0) for the pilot
         double X, Y, Yaw, W, D;
         int32 Wing;   // -1 left, 1 right, seen from the road
         const TCHAR *Siding, *Shutters, *Door, *Roof, *Garage, *Features;
@@ -55,11 +56,35 @@ void AColonialHouse::SpawnAll(UWorld* World)
 {
     for (int32 I=0;I<UE_ARRAY_COUNT(Looks);++I)
     {
+        if (Looks[I].CellX || Looks[I].CellY) continue;   // streamed with its tile
         const FTransform Place(FRotator(0,Looks[I].Yaw,0),FVector(Looks[I].X,Looks[I].Y,0));
         if (auto* House = World->SpawnActorDeferred<AColonialHouse>(AColonialHouse::StaticClass(),Place))
         {
             House->Index = I;
             House->FinishSpawning(Place);
+        }
+    }
+}
+
+// Houses in a streamed tile exist only while it is visible. Every machine places them
+// itself, so nothing is replicated and a client never meets a house before its tile.
+void AColonialHouse::SpawnTile(UWorld* World,FIntPoint Cell,bool bOpen)
+{
+    static TMap<FIntPoint,TArray<TWeakObjectPtr<AColonialHouse>>> Placed;
+    auto& Here = Placed.FindOrAdd(Cell);
+    for (auto& House : Here) if (House.IsValid()) House->Destroy();
+    Here.Reset();
+    if (!bOpen || !World) return;
+    for (int32 I=0;I<UE_ARRAY_COUNT(Looks);++I)
+    {
+        if (Looks[I].CellX != Cell.X || Looks[I].CellY != Cell.Y) continue;
+        const FTransform Place(FRotator(0,Looks[I].Yaw,0),FVector(Looks[I].X,Looks[I].Y,0));
+        if (auto* House = World->SpawnActorDeferred<AColonialHouse>(AColonialHouse::StaticClass(),Place))
+        {
+            House->Index = I;
+            House->SetReplicates(false);
+            House->FinishSpawning(Place);
+            Here.Add(House);
         }
     }
 }

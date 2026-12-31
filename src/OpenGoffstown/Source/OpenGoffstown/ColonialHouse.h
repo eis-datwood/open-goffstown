@@ -18,6 +18,8 @@ public:
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     // Server. Places every house listed in Colonials.inc.
     static void SpawnAll(UWorld* World);
+    // Every machine. Places or removes the houses of one streamed tile as it opens or closes.
+    static void SpawnTile(UWorld* World,FIntPoint Cell,bool bOpen);
     // Where a colonial stands: centre, yaw, width and depth. False if the address is not built.
     static bool Frame(const TCHAR* Address,FVector2D& Center,double& Yaw,double& Width,double& Depth);
 private:

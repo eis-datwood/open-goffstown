@@ -2,6 +2,10 @@
 
 ## December 30, 2026
 
+### 1 Tibbetts Hill Rd
+
+The corner cape at the Tibbetts Hill bend now has its own exterior in white with navy shutters, a dark gray roof, a gabled entry and an open carport on the right, replacing the plain gray shell. Detailed houses in other terrain areas now appear and disappear with their tile.
+
 ### Town map
 
 Press M in AleneTown to open a full-screen map of all seven terrain areas. Drag to pan, use the wheel to zoom, and press Space to find yourself. Street names appear as you zoom in, and hovering over a mailbox shows its address. Mountain View Middle School and other players are marked. Press M or Esc to close.

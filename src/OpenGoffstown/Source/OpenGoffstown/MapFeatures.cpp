@@ -9,6 +9,7 @@
 #include "Misc/PackageName.h"
 #include "Landscaping.h"
 #include "GoffSettings.h"
+#include "ColonialHouse.h"
 #include "EngineUtils.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -226,6 +227,7 @@ void AMapBoundary::UpdateStreaming()
         if (Open==VisibleTiles.Contains(Pair.Key)) continue;
         if (Open) VisibleTiles.Add(Pair.Key);
         else VisibleTiles.Remove(Pair.Key);
+        AColonialHouse::SpawnTile(GetWorld(),Pair.Key,Open);
         for (TActorIterator<AForest> Forest(GetWorld()); Forest; ++Forest)
             Forest->StreamTrees(Pair.Key,Open);
         for (TActorIterator<APowerLines> Power(GetWorld()); Power; ++Power)
