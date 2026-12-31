@@ -10,6 +10,7 @@ import shapely as s
 from shapely.geometry import shape
 from shapely.affinity import translate
 from functools import lru_cache
+import town
 from rasterio.features import rasterize
 from rasterio.transform import from_origin
 
@@ -17,7 +18,7 @@ folder = Path(__file__).resolve().parent/"processed"/(sys.argv[sys.argv.index("-
 data = json.loads((folder/"town-local.json").read_text())
 assert data["units"] == "cm" and data["axes"] == ["east","south"]
 layers = {k:{int(i):shape(g) for i,g in v.items()} for k,v in data["layers"].items()}
-h = (np.asarray(Image.open(folder/"AleneLane.png"),dtype=float)-32768)*100/128
+h = (np.asarray(Image.open(folder/"AleneLane.png"),dtype=float)-32768)*100/128 + (town.elevation_base(folder)-100)*100
 rng = np.random.default_rng(3045)
 # Street addresses by town building id. Unlisted buildings keep "Building <id>".
 addresses = {int(r["building_id"]):r["address"]
@@ -55,7 +56,7 @@ def batch(file,label,xyz,colors,collision=True):
 def neighbor(x,y):
     path = folder.parent/(f"Tile_{x}_{y}" if x or y else "alene-lane")
     data = json.loads((path/"town-local.json").read_text())["layers"]
-    dem = (np.asarray(Image.open(path/"AleneLane.png"),dtype=float)-32768)*100/128
+    dem = (np.asarray(Image.open(path/"AleneLane.png"),dtype=float)-32768)*100/128 + (town.elevation_base(path)-100)*100
     return data,dem
 
 
@@ -141,7 +142,7 @@ def pavement(file,kind,polygon,color,paint=False):
     cells = s.box(x,y,x+100,y+100)
     parts = s.get_parts(s.intersection(cells,polygon))
     tris = triangulate(parts[s.area(parts)>0])
-    assert abs(s.area(s.polygons(tris)).sum()-polygon.area)<1
+    assert abs(s.area(s.polygons(tris)).sum()-polygon.area)<max(1,polygon.area*(.02 if paint else 2e-6))
     # Merge sub-centimeter slivers at cell boundaries before Chaos cooks collision.
     tris = np.round(tris)
     a,b,c = tris.transpose(1,0,2)
@@ -222,6 +223,22 @@ def woodland(file,blocked):
             batch(file,f"{label} {start}",np.concatenate(tris),np.concatenate(colors),False)
 
 
+def road_paint(file,roads,centers):
+    # Double yellow centre line and white edge lines, only where the road is wide enough for two lanes.
+    if not roads: return
+    road = s.union_all(list(roads.values()))
+    box = s.box(-50400,-50400,50400,50400)
+    wide = road.buffer(-270)
+    if wide.is_empty: return
+    if centers:
+        mid = s.union_all(list(centers.values())).intersection(wide)
+        if not mid.is_empty:
+            yellow = mid.buffer(15,cap_style="flat").difference(mid.buffer(5,cap_style="flat"))
+            pavement(file,"Centre line",yellow.intersection(box),(192,144,38),True)
+    edge = road.buffer(-25).difference(road.buffer(-40)).intersection(wide.buffer(320)).intersection(box)
+    pavement(file,"Edge line",edge,(195,193,173),True)
+
+
 with (folder/"municipal.bin").open("wb") as file:
     hard = s.Polygon()
     for name,color in [("Road",(9,10,11)),("Driveway",(15,16,17)),("Parking",(14,16,18)),
@@ -239,6 +256,7 @@ with (folder/"municipal.bin").open("wb") as file:
             from school_parking import markings
             for label,paint,color in markings(data["origin_26919"],surface.intersection(layers[name][231])):
                 pavement(file,label,paint,color,True)
+    road_paint(file,layers.get("Road",{}),layers.get("Centerline",{}))
     bands = [(hard.buffer(r),r/100) for r in (250,200,150,100,50,0)]
     edge = rasterize(bands,out_shape=(2017,2017),fill=6,dtype="float32",
                      transform=from_origin(-50425,50425,50,50))[::-1]

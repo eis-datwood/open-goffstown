@@ -49,6 +49,8 @@ python gis/check_school.py
 ./tools/test-school.ps1
 ```
 
+Whole town: `python gis/town_cells.py` lists the cells that hold parcels or street centerlines. DEM coverage comes from four USGS 1 m tiles merged into `raw/terrain-town.tif` (x28y477, x28y478, x29y477, x29y478). Tiles whose heights fall outside 256 m either side of 100 m write `base.txt` (metres that heightmap value 32768 stands for); the scripts and the terrain importer honor it. `centerlines.py` adds layer 150 to older bakes, `python gis/tiles.py --meshes-only` regenerates meshes without re-baking, and `stitch.py N` skips the first N rows of tiles.csv. Road lines are painted by `municipal.py` from the Road and Centerline layers.
+
 New areas need DEM coverage and complete ArcGIS responses. Add grid coordinates to tiles.csv, keeping north and west neighbors first for texture blending. The default bake collects geometry before computing shared roofs. Run stitch.py once after a fresh bake. The importer verifies existing maps and refuses to overwrite them. To regenerate, archive the affected generated Tile_X_Y.umap, GroundColor_X_Y.uasset and GroundCover_X_Y.uasset together outside Content. Leave the original AleneTown and unsuffixed assets in place. The project owner confirmed clearance for the cooked game on 2026-12-30. Keep raw data, editor assets and reference imagery local.
 
 The streamed tile bake reads town parking polygons (138 paved, 140 unpaved) and pedestrian linework (142 sidewalk, 144 walkway). It uses estimated total widths of 1.5 m and 1.1 m respectively. Road and driveway collision takes priority over parking, then paths. These surfaces exclude tree placements. The minimap includes both parking types. The original AleneTown pilot is unchanged.
