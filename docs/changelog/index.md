@@ -1,5 +1,11 @@
 # Open Goffstown changelog
 
+## December 31, 2026
+
+### Carport paving
+
+The paving under the 1 Tibbetts Hill Rd carport now uses the same grainy asphalt look as the driveway in front of it, instead of a flat dark color.
+
 ## December 30, 2026
 
 ### Position command
