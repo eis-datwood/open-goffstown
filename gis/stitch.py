@@ -10,7 +10,8 @@ def image(x,y):
 def read(path):
     return np.fromfile(path,dtype=np.uint8).reshape(2048,2048,4)
 
-for line in (root/"tiles.csv").read_text().splitlines():
+import sys
+for line in (root/"tiles.csv").read_text().splitlines()[int(sys.argv[1]) if len(sys.argv)>1 else 0:]:
     x,y = map(int,line.split(","))
     dest = image(x,y)
     pixels = read(dest)

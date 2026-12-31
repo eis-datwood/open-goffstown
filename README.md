@@ -4,6 +4,12 @@ Explore Goffstown, New Hampshire, starting on Alene Lane. The goal is a download
 
 [Project plan](docs/plan.md) · [Changelog](docs/changelog/index.md) · [GIS workflow](gis/README.md) · [Blender guide](docs/blender.md)
 
+## The whole town
+
+The game covers all of Goffstown, New Hampshire: about 12 km by 11 km, 123 one-kilometre map tiles, roughly 6,500 buildings, every public road with painted lines, power lines and mailboxes at nearly 5,000 addresses. Terrain comes from USGS lidar and the footprints from the town's own GIS. Tiles stream in around you as you move. The map below shows the roads (white) and buildings (orange) in the game.
+
+![Roads and buildings across all of Goffstown](docs/images/town-map.png)
+
 ## Open the project on Windows
 
 1. Install Git LFS, Unreal Engine **5.8.4** and Visual Studio with Game development with C++, the Windows SDK and the **.NET Framework 4.8 SDK** individual component. Unreal's SwarmInterface checks for the .NET Framework SDK even with Unreal's bundled .NET runtime. Run `git lfs install` once and `git lfs pull` after cloning.

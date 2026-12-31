@@ -14,6 +14,12 @@ base = ("https://services.arcgis.com/9Ryy1DsyVOP8MR2j/arcgis/rest/services/"
 root = Path(__file__).resolve().parent
 out = root / "processed/alene-lane"
 raw = root / "raw"
+
+
+def elevation_base(folder):
+    """Elevation in metres that heightmap value 32768 stands for. Tiles with high hills carry base.txt."""
+    p = Path(folder) / "base.txt"
+    return float(p.read_text()) if p.exists() else 100.0
 east, north = 290820.5, 4768560.5
 extent = box(-504, -504, 504, 504)
 layers = {0:"Vegetation", 2:"Tree", 136:"Road", 134:"Unpaved", 139:"Driveway",

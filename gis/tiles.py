@@ -15,16 +15,32 @@ def bake(x, y):
     folder = town.out.parent/key
     folder.mkdir(exist_ok=True)
     east, north = town.east+1008*x, town.north-1008*y
-    with rasterio.open(town.raw/"terrain.tif") as dem:
+    with rasterio.open(town.raw/"terrain-town.tif") as dem:
         i,j = dem.index(east,north)
         assert dem.crs.to_epsg()==26919 and dem.res==(1,1)
         h = dem.read(1,window=((i-504,i+505),(j-504,j+505)),masked=True)
-        assert h.shape==(1009,1009) and not h.mask.any()
-        z = np.rint((h.astype(float)-100)*128+32768)
+        assert h.shape==(1009,1009)
+        if h.mask.any():
+            # Edge of the lidar coverage: fill gaps with the nearest valid rows so the tile still bakes.
+            print(key,"filled",int(h.mask.sum()),"cells without lidar",flush=True)
+            h = np.ma.filled(h.astype(float),np.nan)
+            for _ in range(4):
+                for a in (0,1):
+                    for d in (1,-1):
+                        r = np.roll(h,d,axis=a)
+                        h = np.where(np.isnan(h),r,h)
+            h = np.nan_to_num(h,nan=float(np.nanmean(h)) if not np.isnan(h).all() else 100.0)
+        # 16 bits hold 512 m around the base. Tiles with high hills carry their own base.
+        lo, hi = float(h.min()), float(h.max())
+        base = 100.0 if lo > -156+100 and hi < 100+255 else float(np.ceil((lo+hi)/20)*10)
+        assert hi-lo < 500
+        (folder/"base.txt").unlink(missing_ok=True)
+        if base != 100.0: (folder/"base.txt").write_text(str(base))
+        z = np.rint((h.astype(float)-base)*128+32768)
         assert z.min()>=0 and z.max()<=65535
         Image.fromarray(np.asarray(z,dtype="uint16")).save(folder/"AleneLane.png")
     data = {}
-    extra = {138:"Parking",140:"GravelParking",142:"Sidewalk",144:"Walkway"}
+    extra = {138:"Parking",140:"GravelParking",142:"Sidewalk",144:"Walkway",150:"Centerline"}
     for layer in (17,136,139,19,108,134,2,0,*extra):
         items = dict(town.features(layer,east,north,town.raw/key))
         name = extra.get(layer) or town.layers[layer]
@@ -39,13 +55,20 @@ def bake(x, y):
 
 
 def meshes(key):
+    folder = town.out.parent/key
+    ground, local = folder/"TownGround.bgra", folder/"town-local.json"
+    if ground.exists() and ground.stat().st_mtime > local.stat().st_mtime: return True
     for script in ("municipal.py","ground.py"):
-        subprocess.run([sys.executable,town.root/script,"--town","--tile",key],check=True)
+        if subprocess.run([sys.executable,town.root/script,"--town","--tile",key]).returncode:
+            print("MESH FAILED",key,flush=True)
+            return False
+    return True
 
 
 if __name__=="__main__":
-    pairs = sys.argv[1:] or (town.root/"tiles.csv").read_text().splitlines()
-    for pair in pairs:
+    only = "--meshes-only" in sys.argv
+    pairs = [a for a in sys.argv[1:] if a!="--meshes-only"] or (town.root/"tiles.csv").read_text().splitlines()
+    for pair in ([] if only else pairs):
         bake(*map(int,pair.split(",")))
-    for pair in pairs:
-        meshes("Tile_"+pair.replace(",","_"))
+    failed = [p for p in pairs if not meshes("Tile_"+p.replace(",","_"))]
+    print("failed tiles:",failed)

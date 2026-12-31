@@ -329,7 +329,8 @@ static bool TownMeshes(UWorld* World,const FString& Folder,bool Verify)
         Mesh->SetMaterial(0,Surface);
     }
     UE_LOG(LogTemp,Display,TEXT("Municipal batches %d, triangles %d"),Batches,Total);
-    return Batches>0 && (!Verify || Existing.Num()==Batches);
+    // Open land can have no mapped features: an empty file is a valid tile.
+    return (Batches>0 || Bytes.Num()==0) && (!Verify || Existing.Num()==Batches);
 }
 
 int32 UAleneTerrainCommandlet::Main(const FString& Params)
@@ -357,11 +358,18 @@ int32 UAleneTerrainCommandlet::Main(const FString& Params)
         UE_LOG(LogTemp, Error, TEXT("Invalid heightmap: %s"), *Path);
         return 1;
     }
+    // Tiles with high hills store heights around their own base elevation (metres) in base.txt.
+    double BaseOffset = 0;
+    {
+        FString BaseText;
+        if (FFileHelper::LoadFileToString(BaseText, *(FPaths::GetPath(Path) / TEXT("base.txt"))))
+            BaseOffset = (FCString::Atod(*BaseText) - 100.0) * 100.0;
+    }
     TMap<FGuid, TArray<uint16>> Heights;
     auto& Samples = Heights.Add(FGuid());
     Samples.Append(reinterpret_cast<const uint16*>(Pixels.GetData()), Side * Side);
-    auto Z = [&Samples](int32 X, int32 Y) {
-        return (Samples[(Y + Center) * Side + X + Center] - 32768) * 100.0 / 128;
+    auto Z = [&Samples, &BaseOffset](int32 X, int32 Y) {
+        return (Samples[(Y + Center) * Side + X + Center] - 32768) * 100.0 / 128 + BaseOffset;
     };
     if (FParse::Param(*Params, TEXT("Verify")))
     {
@@ -424,7 +432,7 @@ int32 UAleneTerrainCommandlet::Main(const FString& Params)
     for (TActorIterator<AStaticMeshActor> It(World); It; ++It) World->DestroyActor(*It);
     for (TActorIterator<APlayerStart> It(World); It; ++It) World->DestroyActor(*It);
     ALandscape* Land = World->SpawnActor<ALandscape>();
-    Land->SetActorLocation(FVector(-Center*100,-Center*100,0));
+    Land->SetActorLocation(FVector(-Center*100,-Center*100,BaseOffset));
     Land->SetActorScale3D(FVector(100));
     TMap<FGuid,TArray<FLandscapeImportLayerInfo>> Layers;
     Layers.Add(FGuid());
