@@ -44,6 +44,28 @@ for name, (r, g, b, rough) in palette.items():
     assets.save_loaded_asset(mat, False)
     materials[name] = mat
 
+# The carport's paving matches the town driveway beside it: the driveway's grainy noise over a dark gray, not a flat color.
+asphalt_path = mat_dest + '/M_Asphalt_Tibbetts'
+asphalt = assets.load_asset(asphalt_path) if assets.does_asset_exist(asphalt_path) else tools.create_asset('M_Asphalt_Tibbetts', mat_dest, u.Material, u.MaterialFactoryNew())
+asphalt.set_editor_property('two_sided', True)
+edit.delete_all_material_expressions(asphalt)
+base = edit.create_material_expression(asphalt, u.MaterialExpressionConstant3Vector, -700, 0)
+base.set_editor_property('constant', u.LinearColor(0.11, 0.113, 0.12, 1))
+grain = edit.create_material_expression(asphalt, u.MaterialExpressionNoise, -700, 200)
+grain.set_editor_property('scale', 0.24)
+grain.set_editor_property('levels', 2)
+grain.set_editor_property('output_min', 0.55)
+grain.set_editor_property('output_max', 1.35)
+tint = edit.create_material_expression(asphalt, u.MaterialExpressionMultiply, -450, 100)
+edit.connect_material_expressions(base, '', tint, 'A')
+edit.connect_material_expressions(grain, '', tint, 'B')
+edit.connect_material_property(tint, '', u.MaterialProperty.MP_BASE_COLOR)
+rough = edit.create_material_expression(asphalt, u.MaterialExpressionConstant, -450, 350)
+rough.set_editor_property('r', 0.89)
+edit.connect_material_property(rough, '', u.MaterialProperty.MP_ROUGHNESS)
+edit.recompile_material(asphalt)
+assets.save_loaded_asset(asphalt, False)
+
 for name in ('SM_House1_Tibbetts', 'SM_TibbettsFence', 'SM_TibbettsHydrant', 'SM_TibbettsBollard', 'SM_TibbettsStop'):
     task = u.AssetImportTask()
     task.filename = str(src/(name + '.fbx'))

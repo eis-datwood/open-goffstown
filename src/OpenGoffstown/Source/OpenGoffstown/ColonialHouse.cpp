@@ -63,6 +63,39 @@ namespace
         return true;
     }
 
+    // Paving laid on the ground inside a rectangle of the house frame (cm): one surface set a hair above whatever
+    // ground is under it, including the town driveway beside it, so there is no step from the drive onto the paving.
+    void Pave(AActor* Owner,double X0,double X1,double Y0,double Y1)
+    {
+        UWorld* World = Owner->GetWorld();
+        UMaterialInterface* Look = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/OpenGoffstown/Buildings/1-tibbetts-hill-rd/Materials/M_Asphalt_Tibbetts.M_Asphalt_Tibbetts"));
+        if (!Look) return;
+        constexpr int32 Nx = 14, Ny = 18;
+        TArray<FVector> Verts; TArray<FVector2D> UVs; TArray<int32> Tris;
+        const double Top = Owner->GetActorLocation().Z + 120;   // below the carport roof
+        for (int32 J=0;J<Ny;++J)
+            for (int32 I=0;I<Nx;++I)
+            {
+                const FVector At = Owner->GetActorTransform().TransformPosition(FVector(FMath::Lerp(X0,X1,I/double(Nx - 1)),FMath::Lerp(Y0,Y1,J/double(Ny - 1)),0));
+                double Z = Owner->GetActorLocation().Z - 20;
+                TArray<FHitResult> Hits;
+                World->LineTraceMultiByChannel(Hits,FVector(At.X,At.Y,Top),FVector(At.X,At.Y,Top - 2500),ECC_WorldStatic);
+                double Best = -TNumericLimits<double>::Max();
+                for (const FHitResult& H : Hits) if (H.ImpactNormal.Z > .6 && H.GetActor() != Owner) Best = FMath::Max(Best,H.ImpactPoint.Z);
+                if (Best > -TNumericLimits<double>::Max()) Z = Best;
+                Verts.Add(FVector(At.X,At.Y,Z + 1.5));
+                UVs.Add(FVector2D(At.X,At.Y)/200.);
+                if (I && J) { const int32 B = J*Nx + I, A = B - Nx; Tris.Append({A - 1,B - 1,A, A,B - 1,B}); }
+            }
+        TArray<FVector> Normals; Normals.Init(FVector::UpVector,Verts.Num());
+        auto* Slab = NewObject<UProceduralMeshComponent>(Owner,TEXT("CarportPaving"));
+        Slab->SetupAttachment(Owner->GetRootComponent());
+        Slab->RegisterComponent();
+        Slab->CreateMeshSection(0,Verts,Tris,Normals,UVs,TArray<FColor>(),TArray<FProcMeshTangent>(),true);
+        Slab->SetMaterial(0,Look);
+        Slab->SetWorldTransform(FTransform::Identity);
+    }
+
     void PlaceSite(AActor* Owner,FIntPoint Cell)
     {
         UWorld* World = Owner->GetWorld();
@@ -330,6 +363,13 @@ void AColonialHouse::Build()
             Shell->SetupAttachment(GetRootComponent());
             Shell->SetCollisionProfileName(TEXT("BlockAll"));
             Shell->RegisterComponent();
+            const int32 PavingAt = Features.Find(TEXT("paving="));
+            if (PavingAt != INDEX_NONE)
+            {
+                TArray<FString> Box;
+                Features.Mid(PavingAt + 7).ParseIntoArray(Box,TEXT(","));
+                if (Box.Num() >= 4) Pave(this,FCString::Atod(*Box[0]),FCString::Atod(*Box[1]),FCString::Atod(*Box[2]),FCString::Atod(*Box[3]));
+            }
             PlaceSite(this,FIntPoint(L.CellX,L.CellY));
             return;
         }
