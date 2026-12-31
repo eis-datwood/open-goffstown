@@ -150,13 +150,14 @@ def make_site(address, cell, cx, cy, yaw):
         wx, wy = to_world(u, v)
         rows.append(f"{{{x},{y},{kind},{wx:.0f},{wy:.0f},{heading + yaw:.1f},{size:.0f},{variant}}},")
 
-    for i, (u, v, h, _) in enumerate(pieces(wall, 4.0)):
-        row(0, u, v, h)                                                    # stone wall, 4.4 m scan
-    for i, (u, v, h, _) in enumerate(pieces(wall, 1.5)):
-        row(1, u, v, h, 125 + (i*37) % 12, i)                              # clipped boxwood on the wall
-    bed = max((wall.offset_curve(1.0), wall.offset_curve(-1.0)), key=lambda c: c.interpolate(.5, normalized=True).distance(Point(0, 0)))
-    for u, v, h, _ in pieces(bed, 2.0):
-        row(6, u, v, h)                                                    # mulch bed in front of the wall
+    for i, (u, v, h, _) in enumerate(pieces(wall, 1.0)):
+        row(0, u, v, h, 1, i)                                              # stone wall chunks, 1.1 m each
+    for i, (u, v, h, _) in enumerate(pieces(wall, 1.15)):
+        row(1, u, v, h, 120, i)                              # clipped boxwood on the wall
+    for off in (0.8, 1.6):
+        bed = max((wall.offset_curve(off), wall.offset_curve(-off)), key=lambda c: c.interpolate(.5, normalized=True).distance(Point(0, 0)))
+        for u, v, h, _ in pieces(bed, 0.8):
+            row(6, u, v, h)                                                # mulch tiles in front of the wall
     for u, v, h, _ in pieces(fence, 2.4):
         # The rails face the house, away from the road: flip the panel when its back side faces out.
         r = math.radians(h)

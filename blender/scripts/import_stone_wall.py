@@ -43,23 +43,25 @@ mat.set_editor_property('two_sided', True)
 edit.recompile_material(mat)
 assets.save_loaded_asset(mat, False)
 
-task = u.AssetImportTask()
-task.filename = os.path.join(src, 'Japanese_Mossy_Stone_Wall_ulldfgb_High.fbx')
-task.destination_path = dest
-task.destination_name = 'SM_StoneWall'
-task.automated = task.replace_existing = True
-opts = u.FbxImportUI()
-opts.import_materials = opts.import_textures = opts.import_as_skeletal = False
-opts.static_mesh_import_data.set_editor_property('combine_meshes', True)
-opts.static_mesh_import_data.set_editor_property('auto_generate_collision', False)
-opts.static_mesh_import_data.set_editor_property('generate_lightmap_u_vs', False)
-task.options = opts
-tools.import_asset_tasks([task])
-mesh = task.get_objects()[0]
-mesh.set_material(0, mat)
-nanite = mesh.get_editor_property('nanite_settings')
-nanite.set_editor_property('enabled', False)   # 20k triangles of scan, complex collision
-mesh.set_editor_property('nanite_settings', nanite)
-mesh.get_editor_property('body_setup').set_editor_property('collision_trace_flag', u.CollisionTraceFlag.CTF_USE_COMPLEX_AS_SIMPLE)
-assets.save_loaded_asset(mesh, False)
-print('WALLCHECK', mesh.get_bounding_box())
+chunks = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'assets-private', 'stonewall-chunks')   # from slice_stone_wall.py
+for k in range(4):
+    task = u.AssetImportTask()
+    task.filename = os.path.normpath(os.path.join(chunks, 'SM_StoneWall_%d.fbx' % k))
+    task.destination_path = dest
+    task.destination_name = 'SM_StoneWall_%d' % k
+    task.automated = task.replace_existing = True
+    opts = u.FbxImportUI()
+    opts.import_materials = opts.import_textures = opts.import_as_skeletal = False
+    opts.static_mesh_import_data.set_editor_property('combine_meshes', True)
+    opts.static_mesh_import_data.set_editor_property('auto_generate_collision', False)
+    opts.static_mesh_import_data.set_editor_property('generate_lightmap_u_vs', False)
+    task.options = opts
+    tools.import_asset_tasks([task])
+    mesh = task.get_objects()[0]
+    mesh.set_material(0, mat)
+    nanite = mesh.get_editor_property('nanite_settings')
+    nanite.set_editor_property('enabled', False)
+    mesh.set_editor_property('nanite_settings', nanite)
+    mesh.get_editor_property('body_setup').set_editor_property('collision_trace_flag', u.CollisionTraceFlag.CTF_USE_COMPLEX_AS_SIMPLE)
+    assets.save_loaded_asset(mesh, False)
+    print('WALLCHECK', k, mesh.get_bounding_box())

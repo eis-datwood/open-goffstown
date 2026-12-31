@@ -37,7 +37,7 @@ namespace
         FString Path;
         switch (P.Kind)
         {
-        case 0: Path = TEXT("/Game/Utility/StoneWall/SM_StoneWall.SM_StoneWall"); break;
+        case 0: Path = FString::Printf(TEXT("/Game/Utility/StoneWall/SM_StoneWall_%d.SM_StoneWall_%d"),P.Variant % 4,P.Variant % 4); break;
         case 1: Path = TEXT("/Game/Utility/Boxwood/SM_Boxwood.SM_Boxwood"); break;
         default:
         {
@@ -69,7 +69,7 @@ namespace
             if (P.CellX != Cell.X || P.CellY != Cell.Y) continue;
             UStaticMesh* Mesh = PropMesh(P);
             if (!Mesh) continue;
-            const double Half = P.Kind == 0 ? 200. : P.Kind == 2 ? 120. : P.Kind == 6 ? 100. : 0.;
+            const double Half = P.Kind == 0 ? 55. : P.Kind == 2 ? 120. : 0.;
             const FVector2D Along(FMath::Cos(FMath::DegreesToRadians(P.Yaw)),FMath::Sin(FMath::DegreesToRadians(P.Yaw)));
             double Mid = 0, Front = 0, Back = 0;
             if (!GroundZ(World,P.X,P.Y,Mid)) continue;
@@ -79,7 +79,7 @@ namespace
                 if (!GroundZ(World,P.X + Along.X*Half,P.Y + Along.Y*Half,Front)) Front = Mid;
                 if (!GroundZ(World,P.X - Along.X*Half,P.Y - Along.Y*Half,Back)) Back = Mid;
             }
-            const bool bSlope = P.Kind == 0 || P.Kind == 6;   // a fence stays level, stepped to the lowest ground under each panel
+            const bool bSlope = P.Kind == 0;   // a fence stays level, stepped to the lowest ground under each panel
             if (P.Kind == 2) Mid = FMath::Min(Mid,FMath::Min(Front,Back));
             const double Pitch = bSlope && Half > 0 ? FMath::Clamp(FMath::RadiansToDegrees(FMath::Atan2(Front - Back,Half*2)),-12.,12.) : 0.;
             FVector Scale(1), At(P.X,P.Y,Mid);
@@ -92,6 +92,16 @@ namespace
                 break;
             default: break;
             }
+            FRotator Turn(Pitch,P.Yaw + (P.Kind == 0 ? 180. : 0.),0);
+            if (P.Kind == 6)
+            {
+                // A mulch tile lies flat on the ground under it: tilt it to the surface normal from three samples.
+                double Ahead = Mid, Aside = Mid;
+                GroundZ(World,P.X + 40,P.Y,Ahead);
+                GroundZ(World,P.X,P.Y + 40,Aside);
+                const FVector Normal = FVector(-(Ahead - Mid)/40.,-(Aside - Mid)/40.,1.).GetSafeNormal();
+                Turn = FRotationMatrix::MakeFromZX(Normal,FVector(Along.X,Along.Y,0)).Rotator();
+            }
             auto* Piece = NewObject<UStaticMeshComponent>(Owner,*FString::Printf(TEXT("Site%d"),Serial++));
             Piece->SetStaticMesh(Mesh);
             Piece->SetMobility(EComponentMobility::Movable);
@@ -99,7 +109,7 @@ namespace
             Piece->SetupAttachment(Owner->GetRootComponent());
             Piece->RegisterComponent();
             // The scan has one finished face. It is turned to face the road, which lies on the wall's local -Y side.
-            Piece->SetWorldTransform(FTransform(FRotator(Pitch,P.Yaw + (P.Kind == 0 ? 180. : 0.),0),At,Scale));
+            Piece->SetWorldTransform(FTransform(Turn,At,Scale));
         }
     }
 }
