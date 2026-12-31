@@ -135,26 +135,35 @@ namespace
         // the terrain under it, so the bed bends with the slope instead of lying in flat tiles.
         TArray<FVector> Verts; TArray<FVector2D> UVs; TArray<int32> Tris;
         constexpr int32 Across = 17;
-        const double Half = 80.;
-        int32 Rows = 0;
-        for (const FSiteProp& P : SiteProps)
+        TArray<const FSiteProp*> Bed;
+        for (const FSiteProp& P : SiteProps) if (P.Kind == 6 && P.CellX == Cell.X && P.CellY == Cell.Y) Bed.Add(&P);
+        const int32 Rows = Bed.Num();
+        auto Hash = [](int32 N,int32 Salt) { return FMath::Frac(FMath::Sin(N*12.9898 + Salt*78.233)*43758.5453); };
+        for (int32 R=0;R<Rows;++R)
         {
-            if (P.Kind != 6 || P.CellX != Cell.X || P.CellY != Cell.Y) continue;
+            const FSiteProp& P = *Bed[R];
             const double A = FMath::DegreesToRadians(P.Yaw);
             const FVector2D Side(-FMath::Sin(A),FMath::Cos(A));
+            // The edges wander in and out and sink into the ground, so the bed fades into the lawn with no straight line.
+            const double Wander = 0.5 + 0.5*FMath::Sin(R*0.45) + 0.35*Hash(R,1);
+            const double ExtentL = 55. + 30.*FMath::Min(1.,Wander), ExtentR = 55. + 30.*Hash(R,2) + 10.*FMath::Sin(R*0.3);
+            const double EndSink = FMath::Clamp(FMath::Min(R,Rows - 1 - R)/4.,0.,1.);
             for (int32 I=0;I<Across;++I)
             {
-                const double Off = -Half + Half*2*I/(Across - 1);
+                const double T = -1. + 2.*I/(Across - 1);
+                const double Off = T < 0 ? T*ExtentL : T*ExtentR;
                 const double X = P.X + Side.X*Off, Y = P.Y + Side.Y*Off;
                 double Z = 0;
                 if (!GroundZ(World,X,Y,Z)) Z = Verts.Num() ? Verts.Last().Z : 0;
-                Verts.Add(FVector(X,Y,Z + 3));
+                const double Edge = FMath::Clamp((FMath::Abs(T) - .6)/.4,0.,1.);
+                const double Sink = FMath::Max(Edge,1. - EndSink)*9.;
+                Verts.Add(FVector(X,Y,Z + 3. - Sink));
                 UVs.Add(FVector2D(X,Y)/60.);
             }
-            if (Rows++ > 0)
+            if (R > 0)
                 for (int32 I=0;I<Across - 1;++I)
                 {
-                    const int32 A0 = (Rows - 2)*Across + I, B0 = (Rows - 1)*Across + I;
+                    const int32 A0 = (R - 1)*Across + I, B0 = R*Across + I;
                     Tris.Append({A0,B0,A0 + 1, A0 + 1,B0,B0 + 1});
                 }
         }
@@ -162,14 +171,21 @@ namespace
         {
             if (UMaterialInterface* Mulch = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Utility/RedMulch/M_RedMulch.M_RedMulch")))
             {
-                TArray<FVector> Normals; Normals.Init(FVector::UpVector,Verts.Num());
-                auto* Bed = NewObject<UProceduralMeshComponent>(Owner,TEXT("MulchBed"));
-                Bed->SetupAttachment(Owner->GetRootComponent());
-                Bed->RegisterComponent();
-                Bed->CreateMeshSection(0,Verts,Tris,Normals,UVs,TArray<FColor>(),TArray<FProcMeshTangent>(),false);
-                Bed->SetMaterial(0,Mulch);
-                Bed->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-                Bed->SetWorldTransform(FTransform::Identity);
+                TArray<FVector> Normals; Normals.Init(FVector::ZeroVector,Verts.Num());
+                for (int32 T=0;T + 2 < Tris.Num();T += 3)
+                {
+                    FVector N = FVector::CrossProduct(Verts[Tris[T + 2]] - Verts[Tris[T]],Verts[Tris[T + 1]] - Verts[Tris[T]]);
+                    if (N.Z < 0) N = -N;
+                    for (int32 K=0;K<3;++K) Normals[Tris[T + K]] += N;
+                }
+                for (FVector& N : Normals) N = N.GetSafeNormal(UE_SMALL_NUMBER,FVector::UpVector);
+                auto* Strip = NewObject<UProceduralMeshComponent>(Owner,TEXT("MulchBed"));
+                Strip->SetupAttachment(Owner->GetRootComponent());
+                Strip->RegisterComponent();
+                Strip->CreateMeshSection(0,Verts,Tris,Normals,UVs,TArray<FColor>(),TArray<FProcMeshTangent>(),false);
+                Strip->SetMaterial(0,Mulch);
+                Strip->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+                Strip->SetWorldTransform(FTransform::Identity);
             }
         }
     }
