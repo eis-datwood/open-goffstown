@@ -31,6 +31,7 @@ PALETTE = {
     'M_Foundation_Concrete': (0.30, 0.30, 0.29),
     'M_Brick_Red': (0.20, 0.055, 0.04),
     'M_Granite': (0.28, 0.29, 0.30),
+    'M_Asphalt': (0.045, 0.045, 0.048),
 }
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -172,9 +173,9 @@ trim_board('Frieze_Back', X0 - 0.06, X1 + 0.06, Y1 - 0.01, Y1 + 0.08, EAVE - 0.2
 # Main roof, with the gable-end rakes as white boards.
 roof = chevron(EAVE, RIDGE, HALF, RIDGE - EAVE, OH, 0.16)
 prism('Roof_Main', 'M_Roof_Shingle', shift([(u + YM, z) for u, z in roof], 0.0), 'x', X0 - 0.3, X1 + 0.3)
-for side, x in (('L', X0 - 0.32), ('R', X1 + 0.18)):
-    rake = [(u + YM, z) for u, z in roof]
-    prism(f'Rake_{side}', 'M_Trim_Painted', rake, 'x', x, x + 0.14)
+for side, x in (('L', X0 - 0.46), ('R', X1 + 0.30)):
+    rake = [(u + YM, z + 0.03) for u, z in roof]       # beside the slab, never inside it
+    prism(f'Rake_{side}', 'M_Trim_Painted', rake, 'x', x, x + 0.16)
 
 # Exterior brick chimney on the east gable end, up through the carport roof past the ridge.
 CHY = Y0 + 2.6
@@ -211,7 +212,7 @@ def window(tag, facing, wall, a, zc, w=0.85, h=1.45, shutters=True, panes=2):
     lbox(f'{tag}_CasingR', 'M_Trim_Painted', f, facing, a1, a1 + c, 0.0, 0.07, z0, z1)
     lbox(f'{tag}_Sill', 'M_Trim_Painted', f, facing, a0 - c - 0.03, a1 + c + 0.03, 0.0, 0.1, z0 - 0.05, z0)
     # glass set back, meeting rail and muntins
-    lbox(f'{tag}_Glass', 'M_Window_Glass', f, facing, a0, a1, 0.0, 0.015, z0, z1)
+    lbox(f'{tag}_Glass', 'M_Window_Glass', f, facing, a0, a1, -0.03, 0.015, z0, z1)
     lbox(f'{tag}_Rail', 'M_Trim_Painted', f, facing, a0, a1, 0.0, 0.05, zc - 0.03, zc + 0.03)
     for k in range(1, panes):
         am = a0 + (a1 - a0)*k/panes
@@ -250,7 +251,7 @@ box('Step_0', 'M_Granite', DOOR_X - 1.0, DOOR_X + 1.0, Y0 - PD - 0.7, Y0 - PD - 
 # Door with casing and a glass light.
 DW, DH = 0.95, 2.05
 box('Door_Front', 'M_Door_Painted', DOOR_X - DW/2, DOOR_X + DW/2, Y0 - 0.06, Y0 + 0.02, PORCH_TOP, PORCH_TOP + DH)
-box('Door_Glass', 'M_Window_Glass', DOOR_X - 0.3, DOOR_X + 0.3, Y0 - 0.075, Y0 - 0.06, PORCH_TOP + 1.05, PORCH_TOP + 1.85)
+box('Door_Glass', 'M_Window_Glass', DOOR_X - 0.3, DOOR_X + 0.3, Y0 - 0.075, Y0 - 0.03, PORCH_TOP + 1.05, PORCH_TOP + 1.85)
 trim_board('DoorCasing_L', DOOR_X - DW/2 - 0.1, DOOR_X - DW/2, Y0 - 0.07, Y0 + 0.02, PORCH_TOP, PORCH_TOP + DH + 0.1)
 trim_board('DoorCasing_R', DOOR_X + DW/2, DOOR_X + DW/2 + 0.1, Y0 - 0.07, Y0 + 0.02, PORCH_TOP, PORCH_TOP + DH + 0.1)
 trim_board('DoorCasing_Head', DOOR_X - DW/2 - 0.1, DOOR_X + DW/2 + 0.1, Y0 - 0.07, Y0 + 0.02, PORCH_TOP + DH, PORCH_TOP + DH + 0.12)
@@ -259,7 +260,7 @@ PEAK = 0.95
 for n, px in enumerate((DOOR_X - PW/2 + 0.12, DOOR_X + PW/2 - 0.12)):
     box(f'Porch_Post_{n}', 'M_Trim_Painted', px - 0.07, px + 0.07, Y0 - PD + 0.05, Y0 - PD + 0.19, PORCH_TOP, PORCH_TOP + 2.55)
 box('Porch_Beam', 'M_Trim_Painted', DOOR_X - PW/2, DOOR_X + PW/2, Y0 - PD + 0.02, Y0 - PD + 0.22, PORCH_TOP + 2.55, PORCH_TOP + 2.73)
-ped = [(DOOR_X + du, PORCH_TOP + 2.73 + dz) for du, dz in ((-PW/2 - 0.1, 0.0), (PW/2 + 0.1, 0.0), (0.0, PEAK))]
+ped = [(DOOR_X + du, PORCH_TOP + 2.73 + dz) for du, dz in ((-PW/2 - 0.04, 0.0), (PW/2 + 0.04, 0.0), (0.0, PEAK - 0.12))]
 prism('Porch_Pediment', 'M_Trim_Painted', ped, 'y', Y0 - PD + 0.02, Y0 - PD + 0.14)
 proof = chevron(PORCH_TOP + 2.73, 0, PW/2, PEAK, 0.2, 0.1)
 prism('Porch_Roof', 'M_Roof_Shingle', [(u + DOOR_X, z) for u, z in proof], 'y', Y0 - PD - 0.2, Y0 + 0.02)
@@ -272,7 +273,7 @@ dorm_y0 = Y0 + 0.9
 dorm_y1 = Y0 + 3.4
 wall_top = roof_z(dorm_y0) + 1.35
 dorm_wall = [(DX - DWID, roof_z(dorm_y0) - 0.6), (DX + DWID, roof_z(dorm_y0) - 0.6), (DX + DWID, wall_top),
-             (DX, wall_top + 0.85), (DX - DWID, wall_top)]
+             (DX, wall_top + 0.7), (DX - DWID, wall_top)]
 prism('Dormer_Wall', 'M_Siding_Vinyl', dorm_wall, 'y', dorm_y0, dorm_y1)
 droof = chevron(wall_top, 0, DWID, 0.85, 0.28, 0.12)
 prism('Dormer_Roof', 'M_Roof_Shingle', [(u + DX, z) for u, z in droof], 'y', dorm_y0 - 0.25, dorm_y1)
@@ -341,15 +342,19 @@ sect = [(CX0, CZ_IN), (CX1 + 0.35, CZ_OUT), (CX1 + 0.35, CZ_OUT - 0.1), (CX0, CZ
 prism('Carport_Roof', 'M_Roof_Carport', sect, 'y', CY0 - 0.25, CY1 + 0.25)
 # White fascia on the three open edges.
 fascia = [(CX0, CZ_IN), (CX1 + 0.35, CZ_OUT), (CX1 + 0.35, CZ_OUT - 0.2), (CX0, CZ_IN - 0.2)]
-prism('Carport_Fascia_Front', 'M_Trim_Painted', fascia, 'y', CY0 - 0.28, CY0 - 0.22)
-prism('Carport_Fascia_Back', 'M_Trim_Painted', fascia, 'y', CY1 + 0.22, CY1 + 0.28)
-box('Carport_Fascia_End', 'M_Trim_Painted', CX1 + 0.31, CX1 + 0.37, CY0 - 0.28, CY1 + 0.28, CZ_OUT - 0.2, CZ_OUT + 0.0)
+prism('Carport_Fascia_Front', 'M_Trim_Painted', fascia, 'y', CY0 - 0.31, CY0 - 0.25)
+prism('Carport_Fascia_Back', 'M_Trim_Painted', fascia, 'y', CY1 + 0.25, CY1 + 0.31)
+box('Carport_Fascia_End', 'M_Trim_Painted', CX1 + 0.35, CX1 + 0.41, CY0 - 0.31, CY1 + 0.31, CZ_OUT - 0.2, CZ_OUT + 0.0)
 for n, (px, py) in enumerate([(CX1 - 0.1, CY0 + 0.05), (CX1 - 0.1, (CY0 + CY1)/2), (CX1 - 0.1, CY1 - 0.05),
                               ((CX0 + CX1)/2 + 0.3, CY0 + 0.05), ((CX0 + CX1)/2 + 0.3, CY1 - 0.05)]):
     top = CZ_IN - (px - CX0)/(CX1 + 0.35 - CX0)*(CZ_IN - CZ_OUT) - 0.1
     box(f'Carport_Post_{n}', 'M_Trim_Painted', px - 0.06, px + 0.06, py - 0.06, py + 0.06, 0.0, top)
 # Where the carport meets the main gable end: a white flashing board.
 trim_board('Carport_Ledger', X1 - 0.02, X1 + 0.04, CY0 - 0.25, CY1 + 0.25, CZ_IN - 0.15, CZ_IN + 0.05)
+
+# Paved ground under the carport and out toward the road, as in life. The slab reaches 0.8 m below the entry
+# grade so it follows a slope, and stands 3 cm above it so it never fights the driveway mesh underneath.
+box('Paving_Carport', 'M_Asphalt', X1 + 0.35, CX1 + 0.3, Y0 - 4.6, CY1 + 0.3, -0.8, 0.03)
 
 bpy.ops.wm.save_as_mainfile(filepath=str(out/'house.blend'))
 print('SAVED', out/'house.blend', len(coll.objects), 'objects')
