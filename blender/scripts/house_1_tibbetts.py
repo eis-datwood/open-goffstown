@@ -362,7 +362,7 @@ box('Carport_Fascia_End', 'M_Trim_Painted', CX1 + 0.35, CX1 + 0.41, CY0 - 0.31, 
 for n, (px, py) in enumerate([(CX1 - 0.1, CY0 + 0.05), (CX1 - 0.1, (CY0 + CY1)/2), (CX1 - 0.1, CY1 - 0.05),
                               ((CX0 + CX1)/2 + 0.3, CY0 + 0.05), ((CX0 + CX1)/2 + 0.3, CY1 - 0.05)]):
     top = CZ_IN - (px - CX0)/(CX1 + 0.35 - CX0)*(CZ_IN - CZ_OUT) - 0.1
-    box(f'Carport_Post_{n}', 'M_Trim_Painted', px - 0.06, px + 0.06, py - 0.06, py + 0.06, 0.0, top)
+    box(f'Carport_Post_{n}', 'M_Trim_Painted', px - 0.06, px + 0.06, py - 0.06, py + 0.06, -1.3, top)
 # Where the carport meets the main gable end: a white flashing board.
 trim_board('Carport_Ledger', X1 - 0.02, X1 + 0.04, CY0 - 0.25, CY1 + 0.25, CZ_IN - 0.15, CZ_IN + 0.05)
 
