@@ -9,6 +9,6 @@ public class OpenGoffstown : ModuleRules
         ExternalDependencies.Add(VersionFile);
         string Version = System.IO.File.ReadAllText(VersionFile).Trim();
         PublicDefinitions.Add("GOFF_VERSION=\"" + Version + "\"");
-        PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "EnhancedInput", "InputCore", "ProceduralMeshComponent", "ChaosVehicles", "PhysicsCore", "Landscape", "Slate", "SlateCore", "Sockets" });
+        PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "ApplicationCore", "Engine", "EnhancedInput", "InputCore", "ProceduralMeshComponent", "ChaosVehicles", "PhysicsCore", "Landscape", "Slate", "SlateCore", "Sockets" });
     }
 }

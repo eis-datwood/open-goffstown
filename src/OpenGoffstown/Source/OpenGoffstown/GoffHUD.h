@@ -59,6 +59,7 @@ private:
     double NextChat = 0;
     UFUNCTION(Server,Reliable) void ServerChat(const FString& Body);
     UFUNCTION(Client,Reliable) void ClientChat(const FString& Line);
+    UFUNCTION(Client,Reliable) void ClientCopy(const FString& Text);   // puts text on this machine's clipboard
 public:
     void Say(const FString& Line) { ClientChat(Line); }
 };

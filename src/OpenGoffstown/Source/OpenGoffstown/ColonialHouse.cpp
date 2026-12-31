@@ -1,4 +1,6 @@
 #include "ColonialHouse.h"
+#include "MapFeatures.h"
+#include "ProceduralMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "EngineUtils.h"
@@ -11,6 +13,7 @@ namespace
     struct FLook
     {
         const TCHAR* Address;
+        int32 CellX, CellY;   // streamed tile that holds the house, (0,0) for the pilot
         double X, Y, Yaw, W, D;
         int32 Wing;   // -1 left, 1 right, seen from the road
         const TCHAR *Siding, *Shutters, *Door, *Roof, *Garage, *Features;
@@ -18,6 +21,185 @@ namespace
     const FLook Looks[] = {
 #include "Colonials.inc"
     };
+    // Trees around modeled houses (SiteTrees.inc): tile cell, centre in cm, species, height in cm, yaw.
+    struct FSiteTree { int32 CellX, CellY; double X, Y; int32 Species; double Height, Yaw; };
+    const FSiteTree SiteTrees[] = {
+#include "SiteTrees.inc"
+    };
+    // Street props around modeled houses (SiteProps.inc): tile cell, kind, centre in cm, yaw, size, variant.
+    // Kinds: 0 stone wall, 1 boxwood (size = height in cm), 2 fence panel, 3 hydrant, 4 bollard, 5 stop sign, 6 mulch,
+    // 7 boulder (size = percent, variant 1 = on its side).
+    // Each piece is set on the ground where it stands, so the line follows a sloping lot.
+    struct FSiteProp { int32 CellX, CellY, Kind; double X, Y, Yaw, Size; int32 Variant; };
+    const FSiteProp SiteProps[] = {
+#include "SiteProps.inc"
+    };
+    UStaticMesh* PropMesh(const FSiteProp& P)
+    {
+        FString Path;
+        switch (P.Kind)
+        {
+        case 0: Path = FString::Printf(TEXT("/Game/Utility/StoneWall/SM_StoneWall_%d.SM_StoneWall_%d"),P.Variant % 4,P.Variant % 4); break;
+        case 1: Path = TEXT("/Game/Utility/Boxwood/SM_Boxwood.SM_Boxwood"); break;
+        case 7: Path = TEXT("/Game/Utility/Boulder/SM_Boulder.SM_Boulder"); break;
+        default:
+        {
+            static const TCHAR* const Names[] = { TEXT("Fence"), TEXT("Hydrant"), TEXT("Bollard"), TEXT("Stop") };
+            Path = FString::Printf(TEXT("/Game/OpenGoffstown/Buildings/1-tibbetts-hill-rd/SM_Tibbetts%s.SM_Tibbetts%s"),Names[P.Kind-2],Names[P.Kind-2]);
+        }
+        }
+        return LoadObject<UStaticMesh>(nullptr,*Path);
+    }
+
+    // The ground under a point: the lowest upward-facing surface, so a roof or a prop above it never counts.
+    bool GroundZ(UWorld* World,double X,double Y,double& Z)
+    {
+        TArray<FHitResult> Hits;
+        World->LineTraceMultiByChannel(Hits,FVector(X,Y,60000),FVector(X,Y,-20000),ECC_WorldStatic);
+        double Low = TNumericLimits<double>::Max();
+        for (const FHitResult& H : Hits) if (H.ImpactNormal.Z > .6) Low = FMath::Min(Low,H.ImpactPoint.Z);
+        if (Low == TNumericLimits<double>::Max()) return false;
+        Z = Low;
+        return true;
+    }
+
+    void PlaceSite(AActor* Owner,FIntPoint Cell)
+    {
+        UWorld* World = Owner->GetWorld();
+        int32 Serial = 0;
+        // The wall and the hedge on it share one straight top line, so the top stays parallel to itself on a sloping lot.
+        // It runs between the ground under the first and last wall chunk and is lifted until every chunk is above ground.
+        FVector2D WallA(0,0), WallB(0,0);
+        double GroundA = 0, GroundB = 0, Lift = 0;
+        bool bWall = false;
+        {
+            const FSiteProp* First = nullptr; const FSiteProp* Last = nullptr;
+            for (const FSiteProp& P : SiteProps) if (P.Kind == 0 && P.CellX == Cell.X && P.CellY == Cell.Y) { if (!First) First = &P; Last = &P; }
+            if (First && GroundZ(World,First->X,First->Y,GroundA) && GroundZ(World,Last->X,Last->Y,GroundB))
+            {
+                bWall = true;
+                WallA = FVector2D(First->X,First->Y); WallB = FVector2D(Last->X,Last->Y);
+                for (const FSiteProp& P : SiteProps)
+                {
+                    double G;
+                    if (P.Kind != 0 || P.CellX != Cell.X || P.CellY != Cell.Y || !GroundZ(World,P.X,P.Y,G)) continue;
+                    const double T = FMath::Clamp(FVector2D::DotProduct(FVector2D(P.X,P.Y) - WallA,WallB - WallA)/FMath::Max(1.,(WallB - WallA).SizeSquared()),0.,1.);
+                    Lift = FMath::Max(Lift,G + 5 - FMath::Lerp(GroundA,GroundB,T));
+                }
+            }
+        }
+        auto WallTop = [&](const FSiteProp& P)
+        {
+            const double T = FMath::Clamp(FVector2D::DotProduct(FVector2D(P.X,P.Y) - WallA,WallB - WallA)/FMath::Max(1.,(WallB - WallA).SizeSquared()),0.,1.);
+            return FMath::Lerp(GroundA,GroundB,T) + Lift;
+        };
+        for (const FSiteProp& P : SiteProps)
+        {
+            if (P.CellX != Cell.X || P.CellY != Cell.Y) continue;
+            if (P.Kind == 6) continue;   // the mulch strip is built below
+            UStaticMesh* Mesh = PropMesh(P);
+            if (!Mesh) continue;
+            const double Half = P.Kind == 0 ? 55. : P.Kind == 2 ? 120. : 0.;
+            const FVector2D Along(FMath::Cos(FMath::DegreesToRadians(P.Yaw)),FMath::Sin(FMath::DegreesToRadians(P.Yaw)));
+            double Mid = 0, Front = 0, Back = 0;
+            if (!GroundZ(World,P.X,P.Y,Mid)) continue;
+            Front = Back = Mid;
+            if (Half > 0)
+            {
+                if (!GroundZ(World,P.X + Along.X*Half,P.Y + Along.Y*Half,Front)) Front = Mid;
+                if (!GroundZ(World,P.X - Along.X*Half,P.Y - Along.Y*Half,Back)) Back = Mid;
+            }
+            const bool bSlope = false;   // a fence stays level, stepped to the lowest ground under each panel
+            if (P.Kind == 2) Mid = FMath::Min(Mid,FMath::Min(Front,Back));
+            const double Pitch = bSlope && Half > 0 ? FMath::Clamp(FMath::RadiansToDegrees(FMath::Atan2(Front - Back,Half*2)),-12.,12.) : 0.;
+            FVector Scale(1), At(P.X,P.Y,Mid);
+            FRotator Turn(Pitch,P.Yaw + (P.Kind == 0 ? 180. : 0.),0);
+            switch (P.Kind)
+            {
+            case 0: Scale = FVector(1,.45,.45); At.Z = (bWall ? WallTop(P) : Mid) - 40; break;   // the 2.1 m scan squeezed to a 95 cm wall
+            case 1:
+                Scale = FVector(P.Size/FMath::Max(1.,Mesh->GetBounds().BoxExtent.Z*2));
+                At.Z = (bWall ? WallTop(P) : Mid) + 50;
+                break;
+            case 7:
+            {
+                // A boulder stands on its side when Variant is 1 (the tall one), and is sunk a quarter of its height into the ground.
+                const double K = P.Size/100.;
+                Scale = FVector(K);
+                if (P.Variant) { Turn.Roll = 90; At.Z = Mid + 121*K - 30*K; }
+                else At.Z = Mid - 8*K - 10*K;
+                break;
+            }
+            default: break;
+            }
+            auto* Piece = NewObject<UStaticMeshComponent>(Owner,*FString::Printf(TEXT("Site%d"),Serial++));
+            Piece->SetStaticMesh(Mesh);
+            Piece->SetMobility(EComponentMobility::Movable);
+            Piece->SetCollisionProfileName(P.Kind == 1 || P.Kind == 6 ? TEXT("NoCollision") : TEXT("BlockAll"));
+            Piece->SetupAttachment(Owner->GetRootComponent());
+            Piece->RegisterComponent();
+            // The scan has one finished face. It is turned to face the road, which lies on the wall's local -Y side.
+            Piece->SetWorldTransform(FTransform(Turn,At,Scale));
+        }
+
+        // The mulch bed is one mesh draped on the ground: a grid of points across the strip, each set 1.5 cm above
+        // the terrain under it, so the bed bends with the slope instead of lying in flat tiles.
+        TArray<FVector> Verts; TArray<FVector2D> UVs; TArray<int32> Tris;
+        constexpr int32 Across = 17;
+        TArray<const FSiteProp*> Bed;
+        for (const FSiteProp& P : SiteProps) if (P.Kind == 6 && P.CellX == Cell.X && P.CellY == Cell.Y) Bed.Add(&P);
+        const int32 Rows = Bed.Num();
+        auto Hash = [](int32 N,int32 Salt) { return FMath::Frac(FMath::Sin(N*12.9898 + Salt*78.233)*43758.5453); };
+        for (int32 R=0;R<Rows;++R)
+        {
+            const FSiteProp& P = *Bed[R];
+            const double A = FMath::DegreesToRadians(P.Yaw);
+            const FVector2D Side(-FMath::Sin(A),FMath::Cos(A));
+            // The edges wander in and out and sink into the ground, so the bed fades into the lawn with no straight line.
+            const double Wander = 0.5 + 0.5*FMath::Sin(R*0.45) + 0.35*Hash(R,1);
+            const double ExtentL = 55. + 30.*FMath::Min(1.,Wander), ExtentR = 55. + 30.*Hash(R,2) + 10.*FMath::Sin(R*0.3);
+            const double EndSink = FMath::Clamp(FMath::Min(R,Rows - 1 - R)/4.,0.,1.);
+            for (int32 I=0;I<Across;++I)
+            {
+                const double T = -1. + 2.*I/(Across - 1);
+                const double Off = T < 0 ? T*ExtentL : T*ExtentR;
+                const double X = P.X + Side.X*Off, Y = P.Y + Side.Y*Off;
+                double Z = 0;
+                if (!GroundZ(World,X,Y,Z)) Z = Verts.Num() ? Verts.Last().Z : 0;
+                const double Edge = FMath::Clamp((FMath::Abs(T) - .6)/.4,0.,1.);
+                const double Sink = FMath::Max(Edge,1. - EndSink)*9.;
+                Verts.Add(FVector(X,Y,Z + 3. - Sink));
+                UVs.Add(FVector2D(X,Y)/60.);
+            }
+            if (R > 0)
+                for (int32 I=0;I<Across - 1;++I)
+                {
+                    const int32 A0 = (R - 1)*Across + I, B0 = R*Across + I;
+                    Tris.Append({A0,B0,A0 + 1, A0 + 1,B0,B0 + 1});
+                }
+        }
+        if (Rows > 1)
+        {
+            if (UMaterialInterface* Mulch = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Utility/RedMulch/M_RedMulch.M_RedMulch")))
+            {
+                TArray<FVector> Normals; Normals.Init(FVector::ZeroVector,Verts.Num());
+                for (int32 T=0;T + 2 < Tris.Num();T += 3)
+                {
+                    FVector N = FVector::CrossProduct(Verts[Tris[T + 2]] - Verts[Tris[T]],Verts[Tris[T + 1]] - Verts[Tris[T]]);
+                    if (N.Z < 0) N = -N;
+                    for (int32 K=0;K<3;++K) Normals[Tris[T + K]] += N;
+                }
+                for (FVector& N : Normals) N = N.GetSafeNormal(UE_SMALL_NUMBER,FVector::UpVector);
+                auto* Strip = NewObject<UProceduralMeshComponent>(Owner,TEXT("MulchBed"));
+                Strip->SetupAttachment(Owner->GetRootComponent());
+                Strip->RegisterComponent();
+                Strip->CreateMeshSection(0,Verts,Tris,Normals,UVs,TArray<FColor>(),TArray<FProcMeshTangent>(),false);
+                Strip->SetMaterial(0,Mulch);
+                Strip->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+                Strip->SetWorldTransform(FTransform::Identity);
+            }
+        }
+    }
 }
 
 AColonialHouse::AColonialHouse()
@@ -55,6 +237,7 @@ void AColonialHouse::SpawnAll(UWorld* World)
 {
     for (int32 I=0;I<UE_ARRAY_COUNT(Looks);++I)
     {
+        if (Looks[I].CellX || Looks[I].CellY) continue;   // streamed with its tile
         const FTransform Place(FRotator(0,Looks[I].Yaw,0),FVector(Looks[I].X,Looks[I].Y,0));
         if (auto* House = World->SpawnActorDeferred<AColonialHouse>(AColonialHouse::StaticClass(),Place))
         {
@@ -62,6 +245,33 @@ void AColonialHouse::SpawnAll(UWorld* World)
             House->FinishSpawning(Place);
         }
     }
+}
+
+// Houses in a streamed tile exist only while it is visible. Every machine places them
+// itself, so nothing is replicated and a client never meets a house before its tile.
+void AColonialHouse::SpawnTile(UWorld* World,FIntPoint Cell,bool bOpen)
+{
+    static TMap<FIntPoint,TArray<TWeakObjectPtr<AColonialHouse>>> Placed;
+    auto& Here = Placed.FindOrAdd(Cell);
+    for (auto& House : Here) if (House.IsValid()) House->Destroy();
+    Here.Reset();
+    if (!bOpen || !World) return;
+    for (int32 I=0;I<UE_ARRAY_COUNT(Looks);++I)
+    {
+        if (Looks[I].CellX != Cell.X || Looks[I].CellY != Cell.Y) continue;
+        const FTransform Place(FRotator(0,Looks[I].Yaw,0),FVector(Looks[I].X,Looks[I].Y,0));
+        if (auto* House = World->SpawnActorDeferred<AColonialHouse>(AColonialHouse::StaticClass(),Place))
+        {
+            House->Index = I;
+            House->SetReplicates(false);
+            House->FinishSpawning(Place);
+            Here.Add(House);
+        }
+    }
+    for (const FSiteTree& Tree : SiteTrees)
+        if (Tree.CellX == Cell.X && Tree.CellY == Cell.Y)
+            for (TActorIterator<AForest> Forest(World); Forest; ++Forest)
+                Forest->PlantSite(Cell,Tree.Species,Tree.X,Tree.Y,Tree.Height,Tree.Yaw);
 }
 
 void AColonialHouse::BeginPlay()
@@ -101,6 +311,30 @@ void AColonialHouse::Build()
             return Hit.ImpactPoint.Z;
         return GetActorLocation().Z;
     };
+
+    // A modeled house: place the imported mesh instead of building the colonial from boxes. The mesh is
+    // centred on the footprint with its front toward +Y, and its z = 0 is the grade at the front door.
+    const int32 ModelAt = Features.Find(TEXT("model="));
+    if (ModelAt != INDEX_NONE)
+    {
+        FString Path = Features.Mid(ModelAt + 6);
+        int32 End = INDEX_NONE;
+        if (Path.FindChar(TEXT(' '),End)) Path.LeftInline(End);
+        const FString Name = FPaths::GetBaseFilename(Path);
+        const FString Asset = FString::Printf(TEXT("/Game/OpenGoffstown/Buildings/%s.%s"),*Path,*Name);
+        if (UStaticMesh* Model = LoadObject<UStaticMesh>(nullptr,*Asset))
+        {
+            SetActorLocation(FVector(L.X,L.Y,GroundAt(FVector(-220,L.D/2+60,0))));
+            auto* Shell = NewObject<UStaticMeshComponent>(this,TEXT("Model"));
+            Shell->SetStaticMesh(Model);
+            Shell->SetupAttachment(GetRootComponent());
+            Shell->SetCollisionProfileName(TEXT("BlockAll"));
+            Shell->RegisterComponent();
+            PlaceSite(this,FIntPoint(L.CellX,L.CellY));
+            return;
+        }
+        UE_LOG(LogTemp,Warning,TEXT("Modeled house %s is missing, using the colonial shell"),*Asset);
+    }
 
     // Layout, in the house frame: +X runs right as seen from the road, +Y toward the road.
     const double W = L.W, D = L.D, Side = L.Wing;

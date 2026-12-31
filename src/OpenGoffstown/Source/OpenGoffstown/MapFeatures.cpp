@@ -9,6 +9,7 @@
 #include "Misc/PackageName.h"
 #include "Landscaping.h"
 #include "GoffSettings.h"
+#include "ColonialHouse.h"
 #include "EngineUtils.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -228,6 +229,7 @@ void AMapBoundary::UpdateStreaming()
         else VisibleTiles.Remove(Pair.Key);
         for (TActorIterator<AForest> Forest(GetWorld()); Forest; ++Forest)
             Forest->StreamTrees(Pair.Key,Open);
+        AColonialHouse::SpawnTile(GetWorld(),Pair.Key,Open);   // after the woodland, which skips a tile that already has stands
         for (TActorIterator<APowerLines> Power(GetWorld()); Power; ++Power)
             Power->StreamPower(Pair.Key,Open);
         if (Pair.Key==FIntPoint(0,1))
@@ -502,6 +504,27 @@ void AForest::Plant(int32 Species,double X,double Y,double NearZ,double Height,d
     if (Low == TNumericLimits<double>::Max()) return;
     const double Native = FMath::Max(1.,Stands[Species]->GetStaticMesh()->GetBounds().BoxExtent.Z*2);
     Stands[Species]->AddInstance(FTransform(FRotator(0,Yaw,0),FVector(X,Y,Low - 15),FVector(Height/Native)));
+}
+
+void AForest::PlantSite(FIntPoint Cell,int32 Species,double X,double Y,double Height,double Yaw)
+{
+    if (!Stands.IsValidIndex(Species) || !Stands[Species]->GetStaticMesh()) return;
+    TArray<FHitResult> Hits;
+    GetWorld()->LineTraceMultiByChannel(Hits,FVector(X,Y,60000),FVector(X,Y,-20000),ECC_WorldStatic);
+    double Low = TNumericLimits<double>::Max();
+    for (const FHitResult& H : Hits) if (H.ImpactNormal.Z > .6) Low = FMath::Min(Low,H.ImpactPoint.Z);
+    if (Low == TNumericLimits<double>::Max()) return;
+    UStaticMesh* Mesh = Stands[Species]->GetStaticMesh();
+    const double Native = FMath::Max(1.,Mesh->GetBounds().BoxExtent.Z*2);
+    auto* Stand = NewObject<UHierarchicalInstancedStaticMeshComponent>(this);
+    Stand->SetupAttachment(RootComponent);
+    Stand->SetStaticMesh(Mesh);
+    Stand->SetCollisionProfileName(TEXT("BlockAll"));
+    Stand->SetCullDistances(0,GoffSettings::TreeDistance());
+    Stand->AddInstance(FTransform(FRotator(0,Yaw,0),FVector(X,Y,Low - 15),FVector(Height/Native)),true);
+    Stand->RegisterComponent();
+    Stands.Add(Stand);
+    TileStands.Add(Cell,Stand);
 }
 
 // ---------------------------------------------------------------------------------------
