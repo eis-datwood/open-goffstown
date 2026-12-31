@@ -12,6 +12,8 @@ The seven terrain cells now cover 505 pole and streetlight locations and 435 inf
 
 ## Address teleport
 
+Press M in AleneTown and check the full-screen map: drag to pan, wheel to zoom, Space to recenter, street names past mid zoom, mailbox tooltips when hovering, and Esc or M to close. Regenerate the sheets with `gis/minimap.py`.
+
 Open chat on foot outside an event. Type `/tp 1 ti` and check that Tibbetts Hill Rd is highlighted above Tirrell Hill Rd. Up and Down change the selection, Tab fills the command and Enter travels. Use `/tp mms` to face the main entrance at Mountain View Middle School. The host can prefix a destination with a connected player's full name, including spaces. Other players can only move themselves.
 
 Run `tools/test-travel.ps1` after building the editor. In a listen session also test a guest requesting the school from Alene, host moving that guest back, and a guest trying to move the host. Check that only the requested player moves and can walk immediately, and that occupied arrival spots, vehicles, ladders and active events are handled safely.

@@ -2,6 +2,10 @@
 
 ## December 30, 2026
 
+### Town map
+
+Press M in AleneTown to open a full-screen map of all seven terrain areas. Drag to pan, use the wheel to zoom, and press Space to find yourself. Street names appear as you zoom in, and hovering over a mailbox shows its address. Mountain View Middle School and other players are marked. Press M or Esc to close.
+
 ### Give items and spawn vehicles
 
 In solo play or as the host, use `/give hammer` to put a hammer in your inventory or `/spawn bike` to create a new bike nearby. Add a player name first to target someone else, as in `/spawn Player1234 q5`. Use `/spawn ladder` to leave a pickup on the ground. Type a few letters, choose with Up or Down, then press Enter.
