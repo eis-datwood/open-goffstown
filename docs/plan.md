@@ -1,5 +1,9 @@
 # Open Goffstown • Project plan
 
+## 1 Tibbetts Hill Rd
+
+A modeled house (`blender/houses/1-tibbetts-hill-rd`, read its README) placed from `Colonials.inc` as a streamed-tile house. Its corner site is built in game code by `PlaceSite` in `ColonialHouse.cpp` from `SiteProps.inc` (wall chunks, hedge, fence panels, hydrant, bollard, stop sign, boulders, a draped mulch strip), with trees from `SiteTrees.inc`. The carport paving is a ground-draped mesh from the `paving=` feature. Third-party scans live in the git-ignored `Content/Utility` and are imported with `blender/scripts/import_*.py`. Check in play: the wall, hedge and fence follow the slope, the mulch edge fades into the lawn, the paving meets the driveway without a step, the boulders sit where `/pos` put them, and `/pos` copies the position to the clipboard.
+
 ## Giving items and spawning vehicles
 
 In solo play or as the host, use `/give [player] item` for inventory and `/spawn [player] vehicle-or-item` for a new nearby vehicle or pickup. Omit the name to target yourself. Vehicles are `q5`, `buggy`, and `bike`. Items are `hammer`, `bat`, `flashlight`, `ladder`, and `blower`. The target must be on foot outside events. Spawn searches nearby ground and can fail in crowded areas.
