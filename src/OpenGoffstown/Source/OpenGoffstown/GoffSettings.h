@@ -29,6 +29,7 @@ namespace GoffSettings
         int32 Distance = 3, Detail = 3, Shadows = 3, Textures = 3, Foliage = 3;
         int32 Effects = 3, Lighting = 3, AntiAliasing = 3;
         int32 Scale = 100, FrameLimit = 0, VSync = 0;
+        int32 DrawDistance = 0;   // metres, 0 = unlimited
         bool operator==(const FGraphics&) const = default;
     };
     FGraphics Preset(int32 Level);
@@ -36,6 +37,12 @@ namespace GoffSettings
     const FGraphics& CustomGraphics();
     int32 PresetIndex(const FGraphics& Values);
     int32 TreeDistance();
+    // Draw distance slider: 100 m to 1500 m in 50 m steps, then Unlimited.
+    constexpr int32 DrawSteps = 29;
+    inline int32 DrawStepToMeters(int32 Step) { return Step >= DrawSteps ? 0 : 100 + 50*FMath::Max(Step,0); }
+    inline int32 DrawMetersToStep(int32 Meters) { return Meters <= 0 ? DrawSteps : FMath::Clamp((Meters-100)/50,0,DrawSteps-1); }
+    // Cull houses and props in a streamed tile beyond the draw distance.
+    void ApplyDrawDistance(ULevel* Level);
     void ApplyGraphics(UWorld* World, const FGraphics& Options);
     void Load();
     bool Save();

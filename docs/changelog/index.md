@@ -2,6 +2,10 @@
 
 ## December 30, 2026
 
+### Draw distance slider
+
+Settings > Graphics now has a Draw distance slider from 100 m to 1500 m in 50 m steps, plus Unlimited. Trees, houses and props in the streamed terrain areas disappear beyond the chosen distance, which helps older laptop graphics cards. Low is 300 m, Medium 600 m, High 1200 m and Full is Unlimited. Existing saved settings are converted from the old four-step distance. Collision and game simulation are unchanged.
+
 ### Town map
 
 Press M in AleneTown to open a full-screen map of all seven terrain areas. Drag to pan, use the wheel to zoom, and press Space to find yourself. Street names appear as you zoom in, and hovering over a mailbox shows its address. Mountain View Middle School and other players are marked. Press M or Esc to close.
