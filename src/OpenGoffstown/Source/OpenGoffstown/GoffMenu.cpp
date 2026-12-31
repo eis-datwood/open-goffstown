@@ -183,6 +183,8 @@ void UGoffGameInstance::HideMenu()
     LanList.Reset();
     GoffLan::StopListening();
     if (Menu.IsValid() && GetGameViewportClient()) GetGameViewportClient()->RemoveViewportWidgetContent(Menu.ToSharedRef());
+    bAtlas = false;
+    bAtlasDrag = false;
     Menu.Reset();
     ClearOutfitImages();
     if (APlayerController* PC = LocalPC())
@@ -190,6 +192,23 @@ void UGoffGameInstance::HideMenu()
         PC->SetInputMode(FInputModeGameOnly());
         PC->bShowMouseCursor = false;
     }
+}
+
+void UGoffGameInstance::OpenAtlas()
+{
+    if (Menu.IsValid() || bAtlas || !GetWorld() || !GetWorld()->GetMapName().Contains(TEXT("AleneTown"))) return;
+    APlayerController* PC = LocalPC();
+    if (!PC || !PC->GetPawn()) return;
+    const AActor* Anchor = PC->GetPawn()->GetAttachParentActor() ? PC->GetPawn()->GetAttachParentActor() : PC->GetPawn();
+    AtlasCenter = FVector2D(Anchor->GetActorLocation());
+    AtlasScale = .005;   // cm to pixels: about 1.2 km across at 1080p
+    bAtlas = true;
+    bAtlasDrag = false;
+    FInputModeGameAndUI Input;
+    Input.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+    Input.SetHideCursorDuringCapture(false);
+    PC->SetInputMode(Input);
+    PC->bShowMouseCursor = true;
 }
 
 void UGoffGameInstance::Play() { bStarted = true; HideMenu(); }

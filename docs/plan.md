@@ -1,5 +1,23 @@
 # Open Goffstown • Project plan
 
+## Giving items and spawning vehicles
+
+In solo play or as the host, use `/give [player] item` for inventory and `/spawn [player] vehicle-or-item` for a new nearby vehicle or pickup. Omit the name to target yourself. Vehicles are `q5`, `buggy`, and `bike`. Items are `hammer`, `bat`, `flashlight`, `ladder`, and `blower`. The target must be on foot outside events. Spawn searches nearby ground and can fail in crowded areas.
+
+Run `tools/test-supplies.ps1` and `tools/test-travel.ps1` after an editor build. In a listen session check that a guest receives the named grant, both players see a new drivable vehicle, and guest requests are rejected.
+
+## Streamed power lines
+
+The seven terrain cells now cover 505 pole and streetlight locations and 435 inferred wire spans. Run `tools/test-power.ps1` after an editor build to cycle through terrain cells and check supports and span groups across seams. Drive south from Alene Lane, follow the transmission clearing, then visit Mountain View. Check pole clearance, wire sag and tower continuity on the way back. See `gis/README.md` for regeneration.
+
+## Address teleport
+
+Press M in AleneTown and check the full-screen map: drag to pan, wheel to zoom, Space to recenter, street names past mid zoom, mailbox tooltips when hovering, and Esc or M to close. Regenerate the sheets with `gis/minimap.py`.
+
+Open chat on foot outside an event. Type `/tp 1 ti` and check that Tibbetts Hill Rd is highlighted above Tirrell Hill Rd. Up and Down change the selection, Tab fills the command and Enter travels. Use `/tp mms` to face the main entrance at Mountain View Middle School. The host can prefix a destination with a connected player's full name, including spaces. Other players can only move themselves.
+
+Run `tools/test-travel.ps1` after building the editor. In a listen session also test a guest requesting the school from Alene, host moving that guest back, and a guest trying to move the host. Check that only the requested player moves and can walk immediately, and that occupied arrival spots, vehicles, ladders and active events are handled safely.
+
 ## Server events (paintball prototype)
 
 Host a LAN game. With everyone on foot, open Escape > Server events > Paintball > Start Paintball. Two or more players are assigned alternately to Red and Blue. Red starts in the driveway at 62 Alene Lane and Blue at 54. Bases are about 121 m apart. The server checks ground, obstacles and teammate spacing before moving anyone. A tagged player returns to their own driveway with five seconds of immunity, a pulsing team glow and a countdown. Protected hits award no points and do not restart the timer. Check both team starts and returns with multiple players and occupied parking spots. Use the primary action (default left click) to score one point per opposing hit. Friendly hits do nothing. The first team to five wins. The server checks aim, obstructions, range and cadence. Hold Interact (default right mouse) for the scope. The wheel selects 2x, 4x or 8x. Mouse sensitivity scales inversely with magnification. Release to restore the prior view. Shots travel at 160 m/s with 32 percent gravity, unlimited ammunition and a default 180 m flight budget. A short tracer follows the last 8 ms of flight. The server checks each segment against scenery and player capsules before awarding points. Tune SpeedMeters, PaintballGoal, RangeMeters and ShotInterval in DefaultGame.ini before starting the server.
@@ -137,7 +155,7 @@ Graphics and control preferences share %LOCALAPPDATA%/OpenGoffstown/Preferences/
 - [ ] Add an **Invert mouse Y** toggle under Controls. Default it to off and save each player's choice locally. Apply it to mouse pitch only.
 
 - [ ] Finish tile unlocks and save them with shared progress. The boundary in `MapFeatures.cpp` uses single sheets with a 180 m draw distance and independent collision boxes. Unlocking a neighbor removes the shared wall. Verify crossings in multiplayer.
-- [ ] Put a mailbox with the house number at each house (62 Alene Lane first pass written, untested). Add only confirmed addresses to `gis/addresses.csv`. Use its road-edge point for placement once more addresses are known.
+- [x] Keep the 14 original Alene Lane mailboxes and add numbered posts for 395 other residential site numbers in the current seven levels. Follow the [mailbox expansion checklist](../gis/README.md#neighborhood-mailboxes) for each new area. Shared parcels use estimated frontage groups. Confirm these groups and the driveway-only placement on Locust Hill during field review.
 - [x] Model the Mountain View exterior across both school tiles with shared masonry, gabled classroom and service wings and a glazed entrance gallery. Keep trim out of the collision mesh.
 - [x] Include municipal parking and pedestrian paths in streamed tiles. Test the approach into the main school parking aisle and preserve the three mapped islands. Check estimated striping against current site references before treating it as surveyed.
 - [x] Extend the local AleneTown preview to Mountain View Middle School. Six streamed neighbors share the pilot grid. See gis/README.md for the manifest and the route check.
@@ -158,7 +176,7 @@ Graphics and control preferences share %LOCALAPPDATA%/OpenGoffstown/Preferences/
 - [ ] Import terrain and fit road splines to actual grades. Check pavement width, shoulders, drainage, intersections, driveway slopes and walkable collision.
 - [ ] Block out every visible house using footprint, orientation, eave and ridge estimates. Compare rooflines, setbacks, garage placement, siding and porch shapes against permitted street-level references. Mark inferred features and omit personal details.
 - [ ] Build modular exterior pieces and refine distinctive houses individually. Use seeded PCG for vegetation with road and building exclusions. Preserve hand-placed landmarks on separate Data Layers.
-- [ ] Capture repeatable street views at the entrance, midpoint and far end. Compare silhouettes and sightlines against dated references. Publish in-game views in the [changelog](changelog/index.html).
+- [ ] Capture repeatable street views at the entrance, midpoint and far end. Compare silhouettes and sightlines against dated references. Publish in-game views in the [changelog](changelog/index.md).
 
 ### Expansion checks
 

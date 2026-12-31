@@ -389,12 +389,17 @@ void AGoffCar::Axis(const FInputActionValue& Value,int32 Direction)
     else AddControllerPitchInput(GoffSettings::bInvertLook ? Amount : -Amount);
 }
 
+void AGoffCar::ReleaseDriveInput()
+{
+    Gas = Brake = Steer = SteerNow = 0;
+    bHand = false;
+}
+
 void AGoffCar::OpenMenu()
 {
     if (auto* GI = Cast<UGoffGameInstance>(GetGameInstance()))
     {
-        Gas = Brake = Steer = SteerNow = 0;
-        bHand = false;
+        ReleaseDriveInput();
         GI->ShowMenu(true);
     }
 }

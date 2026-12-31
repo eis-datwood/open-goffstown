@@ -20,6 +20,8 @@ namespace
     };
 }
 
+TConstArrayView<FItemDef> GoffItemCatalog() { return MakeArrayView(Catalog); }
+
 const FItemDef* FindItem(FName Id)
 {
     if (Id.IsNone()) return nullptr;
