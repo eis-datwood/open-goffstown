@@ -106,14 +106,16 @@ def shift(poly, du):
 
 
 # ---------------------------------------------------------------- layout
-X0, X1 = -7.1, 2.5            # main block (the west wing adds 2.4 m beyond X0)
-Y0, Y1 = -2.8, 5.0            # front and back walls
+# Fitted to the town building outline in the house frame (x right, front toward the road): main block x -7.23 to 3.13,
+# wing 2.45 m wider on the west, carport 3.13 to 9.68, front wall at y 3.67 (here -Y0), porch to 5.0, back wall at -5.0.
+X0, X1 = -7.23, 3.13          # main block (the west wing adds 2.4 m beyond X0)
+Y0, Y1 = -3.67, 5.0           # front and back walls
 YM = (Y0 + Y1)/2
 SILL = 0.45                   # finished floor above the grade at the front door
 EAVE, RIDGE = 4.3, 7.1
 HALF = (Y1 - Y0)/2
 OH = 0.35                     # eave overhang
-DOOR_X = 0.7                  # centre of the front door
+DOOR_X = -2.2                 # centre of the front door, on the town's front walkway
 # The foundation reaches below zero so the house sits on a sloping lot.
 FOOT = -1.4
 
@@ -226,9 +228,12 @@ def window(tag, facing, wall, a, zc, w=0.85, h=1.45, shutters=True, panes=2):
                 lbox(f'{tag}_Slat{side}{k}', 'M_Shutter_Painted', f, facing, s0 + 0.04, s1 - 0.04, 0.0, 0.07, zz - 0.012, zz + 0.012)
 
 
-# Front of the main block: two windows left of the portico.
-for n, a in enumerate((-5.0, -2.8)):
-    window(f'Win_Front_{n}', '-y', Y0, a, SILL + 1.45)
+# Front of the main block: one shuttered window left of the portico, a pair with outer shutters to its right.
+window('Win_Front_0', '-y', Y0, -5.3, SILL + 1.45)
+for n, a in enumerate((0.4, 1.5)):
+    window(f'Win_Front_P{n}', '-y', Y0, a, SILL + 1.45, shutters=False)
+for n, (a0, a1) in enumerate(((-0.55, -0.13), (2.03, 2.45))):
+    box(f'Front_Shutter_{n}', 'M_Shutter_Painted', a0, a1, Y0 - 0.05, Y0, SILL + 0.65, SILL + 2.3)
 # West end, behind the wing: a shuttered window.
 # Back and gable-end windows.
 # On the back wall, a runs opposite to world X, so these are x = -5.5, -2.5 and 0.8.
@@ -287,7 +292,7 @@ trim_board('Dormer_Fascia', DX - DWID - 0.28, DX + DWID + 0.28, dorm_y0 - 0.3, d
 # It projects 2.4 m in front of the west gable. Its end faces the corner road with a ribbon of three windows
 # between navy shutters and a single shuttered window; its side faces the road with two windows.
 SX0, SX1 = X0 - 2.4, X0
-SY0, SY1 = Y0, Y0 + 6.2
+SY0, SY1 = Y0 + 0.55, Y0 + 6.75
 SH = 2.95
 box('Foundation_Wing', 'M_Foundation_Concrete', SX0 - 0.05, SX1, SY0 - 0.05, SY1 + 0.05, FOOT, SILL)
 box('Wall_Wing', 'M_Siding_Vinyl', SX0, SX1, SY0, SY1, SILL, SH - 0.1)
@@ -334,8 +339,8 @@ hip_roof('Roof_Wing', 'M_Roof_Shingle', SX0, SX1, SY0, SY1, SH - 0.1, 0.85, 0.35
 
 
 # ---------------------------------------------------------------- carport (right, open)
-CX0, CX1 = X1, 9.5
-CY0, CY1 = Y0 + 0.0, Y0 + 6.0
+CX0, CX1 = X1, 9.35
+CY0, CY1 = Y0 + 0.0, Y0 + 7.9
 CZ_IN, CZ_OUT = 3.35, 2.6
 # Sloped slab, a section in (x, z) extruded along Y.
 sect = [(CX0, CZ_IN), (CX1 + 0.35, CZ_OUT), (CX1 + 0.35, CZ_OUT - 0.1), (CX0, CZ_IN - 0.1)]
@@ -352,9 +357,10 @@ for n, (px, py) in enumerate([(CX1 - 0.1, CY0 + 0.05), (CX1 - 0.1, (CY0 + CY1)/2
 # Where the carport meets the main gable end: a white flashing board.
 trim_board('Carport_Ledger', X1 - 0.02, X1 + 0.04, CY0 - 0.25, CY1 + 0.25, CZ_IN - 0.15, CZ_IN + 0.05)
 
-# Paved ground under the carport and out toward the road, as in life. The slab reaches 0.8 m below the entry
-# grade so it follows a slope, and stands 3 cm above it so it never fights the driveway mesh underneath.
-box('Paving_Carport', 'M_Asphalt', X1 + 0.35, CX1 + 0.3, Y0 - 4.6, CY1 + 0.3, -0.8, 0.03)
+# The town's driveway already runs up to the carport's front edge, but nothing is mapped under the roof, where
+# the photos show solid asphalt. The slab reaches 0.8 m below the entry grade so it follows a gentle slope and
+# stands 3 cm above it so it never fights the ground underneath.
+box('Paving_Carport', 'M_Asphalt', X1 + 0.05, CX1 + 0.3, Y0 + 0.1, CY1 + 0.3, -0.8, 0.03)
 
 bpy.ops.wm.save_as_mainfile(filepath=str(out/'house.blend'))
 print('SAVED', out/'house.blend', len(coll.objects), 'objects')

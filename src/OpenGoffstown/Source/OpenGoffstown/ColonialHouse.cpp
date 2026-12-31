@@ -139,7 +139,7 @@ void AColonialHouse::Build()
         const FString Asset = FString::Printf(TEXT("/Game/OpenGoffstown/Buildings/%s.%s"),*Path,*Name);
         if (UStaticMesh* Model = LoadObject<UStaticMesh>(nullptr,*Asset))
         {
-            SetActorLocation(FVector(L.X,L.Y,GroundAt(FVector(70,L.D/2+100,0))));
+            SetActorLocation(FVector(L.X,L.Y,GroundAt(FVector(-220,L.D/2+60,0))));
             auto* Shell = NewObject<UStaticMeshComponent>(this,TEXT("Model"));
             Shell->SetStaticMesh(Model);
             Shell->SetupAttachment(GetRootComponent());
