@@ -1,42 +1,72 @@
-"""Place utility poles from the town's planimetric layers and link them with wires.
+"""Run python gis/poles.py before neighborhood_mail.py after adding terrain cells.
 
-Layers: 152 Electric Pole, 154 Utility Pole, 153 Street Light (point positions only, no
-owner data). The data has no wires, so each pole kind is joined to its neighbours by a
-minimum spanning tree with a maximum span, which follows the lines on the imagery.
-Run from the repository root: python gis/poles.py (reads gis/raw/goff152/154/153.json)
+Municipal points only. Infer spans with a distance-limited minimum spanning
+forest across all cells so a tile edge does not break a line.
 """
-import json, math
-from pathlib import Path
-HERE = Path(__file__).parent
-EAST, NORTH = 290820.5, 4768560.5
-MAX_SPAN = 120.0   # meters between poles on one line
-KINDS = {152: 0, 154: 1, 153: 2}   # electric, utility, street light
+from collections import defaultdict
+import json
+from shapely import LineString, STRtree
+from shapely.geometry import shape
+from shapely.affinity import translate
+import town
 
-poles = []
-for layer, kind in KINDS.items():
-    for f in json.load((HERE/f"raw/goff{layer}.json").open())["features"]:
-        g = f["geometry"]
-        poles.append((kind, (g["x"]-EAST)*100, -(g["y"]-NORTH)*100))
-poles.sort()
+HERE = town.root
+cells = [(0,0)]+[tuple(map(int,row.split(","))) for row in (HERE/"tiles.csv").read_text().splitlines()]
+# Prefer electrical points when the light layer also marks the same support.
+structures=[]
+for x,y in cells:
+    path=HERE/"processed"/(f"Tile_{x}_{y}" if x or y else "alene-lane")
+    layers=json.loads((path/"town-local.json").read_text())["layers"]
+    for layer in ("Building","Outbuilding"):
+        structures.extend(translate(shape(g),x*100800,y*100800) for g in layers.get(layer,{}).values())
+roofs=STRtree(structures)
+points = {}
+for layer,kind in [(152,0),(154,1),(160,1),(153,2)]:
+    for x,y in cells:
+        features=town.features(layer,town.east+x*1008,town.north-y*1008,town.raw/f"power_{x}_{y}")
+        for _,g in features:
+            xy=(round((g.x+x*1008)*100),round((g.y+y*1008)*100))
+            points.setdefault(xy,kind)
+poles=[]
+bins=defaultdict(list)
+candidates=[]
+span=12000  # cm
+for kind,x,y in sorted((k,*xy) for xy,k in points.items()):
+    # Search only adjacent buckets, including across terrain seams.
+    nearby=[]
+    for u in range(x//span-1,x//span+2):
+        for v in range(y//span-1,y//span+2):
+            for j in bins[u,v]:
+                k,a,b=poles[j]
+                d=(x-a)**2+(y-b)**2
+                if d<100**2:
+                    nearby=None
+                    break
+                if kind==k!=2 and d<=span**2 and nearby is not None:
+                    nearby.append((d,j,len(poles)))
+    if nearby is None: continue
+    candidates.extend(nearby)
+    bins[x//span,y//span].append(len(poles))
+    poles.append((kind,x,y))
 
-edges = []
-for kind in (0, 1):
-    ids = [i for i, p in enumerate(poles) if p[0] == kind]
-    # Prim's algorithm, rejecting spans longer than MAX_SPAN.
-    done = {ids[0]}
-    while True:
-        best = None
-        for a in done:
-            for b in ids:
-                if b in done: continue
-                d = math.hypot(poles[a][1]-poles[b][1], poles[a][2]-poles[b][2])/100
-                if d <= MAX_SPAN and (best is None or d < best[0]): best = (d, a, b)
-        if best:
-            done.add(best[2]); edges.append((best[1], best[2]))
-        else:
-            rest = [i for i in ids if i not in done]
-            if not rest: break
-            done.add(rest[0])   # start the next separate line
+parent=list(range(len(poles)))
+def find(i):
+    while parent[i]!=i:
+        parent[i]=parent[parent[i]]
+        i=parent[i]
+    return i
+
+edges=[]
+for _,a,b in sorted(candidates):
+    i,j=find(a),find(b)
+    if i!=j:
+        if len(roofs.query(LineString([poles[a][1:],poles[b][1:]]),predicate="intersects")):
+            continue
+        parent[i]=j
+        edges.append((a,b))
+assert poles and edges
+print("Cross-tile spans",sum(tuple((v+50400)//100800 for v in poles[a][1:]) !=
+                             tuple((v+50400)//100800 for v in poles[b][1:]) for a,b in edges))
 
 out = HERE.parent/"src/OpenGoffstown/Source/OpenGoffstown"
 with (out/"Poles.inc").open("w") as f:

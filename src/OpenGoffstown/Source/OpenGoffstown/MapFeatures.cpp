@@ -1,4 +1,7 @@
 #include "MapFeatures.h"
+#include "GoffHUD.h"
+#include "TownPosts.h"
+#include "LandscapeProxy.h"
 #include "Engine/LevelStreamingDynamic.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
 #include "Misc/FileHelper.h"
@@ -79,7 +82,11 @@ void AMailbox::SetNumber(const FString& Value)
 
 void AMailbox::ApplyNumber()
 {
-    for (auto& Face : Faces) Face->SetText(FText::FromString(Number));
+    for (auto& Face : Faces)
+    {
+        Face->SetWorldSize(Number.Len()>3 ? 11.f : 14.f);
+        Face->SetText(FText::FromString(Number));
+    }
 }
 
 void GoffSmashEffect(UWorld* World,const FBox& Box,UMaterialInterface* Paint,const FVector& Point,const FVector& Direction,float Power); // Exploration.cpp
@@ -180,12 +187,28 @@ void AMapBoundary::BeginPlay()
 
 // The server keeps collision around every player. Clients only need their local views.
 // Leave the wall up on each machine until that neighbor has actually become visible.
+bool AMapBoundary::TravelReady(FVector At) const
+{
+    const FIntPoint Cell(FMath::FloorToInt(At.X/TileSize+.5),FMath::FloorToInt(At.Y/TileSize+.5));
+    if (Cell!=FIntPoint::ZeroValue && !VisibleTiles.Contains(Cell)) return false;
+    // The entrance and some frontages straddle tile seams.
+    for (const auto& Pair : Streams)
+        if (FMath::Abs(At.X-Pair.Key.X*TileSize)<TileSize/2+500 &&
+            FMath::Abs(At.Y-Pair.Key.Y*TileSize)<TileSize/2+500 &&
+            !VisibleTiles.Contains(Pair.Key)) return false;
+    return true;
+}
+
 void AMapBoundary::UpdateStreaming()
 {
     TArray<FVector> Sources;
     for (auto It=GetWorld()->GetPlayerControllerIterator(); It; ++It)
         if (const auto* PC=It->Get())
+        {
             if (const APawn* Pawn=PC->GetPawn()) Sources.Add(Pawn->GetActorLocation());
+            if (const auto* Goff=Cast<AGoffController>(PC); Goff && Goff->TravelSource.IsSet())
+                Sources.Add(Goff->TravelSource.GetValue());
+        }
     bool Changed=false;
     for (auto& Pair : Streams)
     {
@@ -205,9 +228,56 @@ void AMapBoundary::UpdateStreaming()
         else VisibleTiles.Remove(Pair.Key);
         for (TActorIterator<AForest> Forest(GetWorld()); Forest; ++Forest)
             Forest->StreamTrees(Pair.Key,Open);
+        for (TActorIterator<APowerLines> Power(GetWorld()); Power; ++Power)
+            Power->StreamPower(Pair.Key,Open);
+        if (Pair.Key==FIntPoint(0,1))
+            for (TActorIterator<ATransmissionLine> Towers(GetWorld()); Towers; ++Towers)
+                Towers->BuildTowers(Open);
         Changed=true;
     }
     if (Changed) Rebuild();
+    if (HasAuthority()) UpdateMailboxes(Sources);
+}
+
+// Only the server creates mailboxes. Keep a smashed post absent even after
+// everyone leaves its neighborhood and the streamed landscape unloads.
+void AMapBoundary::UpdateMailboxes(const TArray<FVector>& Sources)
+{
+    for (int32 I=0; I<UE_ARRAY_COUNT(TownPosts); ++I)
+    {
+        if (BrokenMail.Contains(I)) continue;
+        const auto& Post=TownPosts[I];
+        const FVector Position(Post.X,Post.Y,Post.Z);
+        const FIntPoint Tile(FMath::FloorToInt(Post.X/TileSize+.5),FMath::FloorToInt(Post.Y/TileSize+.5));
+        AMailbox* Existing=NearbyMail.FindRef(I).Get();
+        if (Existing && Existing->IsSmashed())
+        {
+            BrokenMail.Add(I);
+            NearbyMail.Remove(I);
+            continue;
+        }
+        const double Range=Existing ? 26000. : 21000.;
+        const bool Near=(Tile==FIntPoint::ZeroValue || VisibleTiles.Contains(Tile)) &&
+            Sources.ContainsByPredicate([&](const FVector& P)
+            {
+                return FVector::DistSquared2D(P,Position)<Range*Range;
+            });
+        if (Existing && !Near)
+        {
+            Existing->Destroy();
+            NearbyMail.Remove(I);
+        }
+        else if (!Existing && Near)
+        {
+            if (auto* Box=GetWorld()->SpawnActor<AMailbox>(Position,FRotator(0,Post.Yaw,0)))
+            {
+                Box->bAlwaysRelevant=false;
+                Box->SetNetCullDistanceSquared(26000.f*26000.f);
+                Box->SetNumber(Post.Number);
+                NearbyMail.Add(I,Box);
+            }
+        }
+    }
 }
 
 void AMapBoundary::Tick(float Delta)
@@ -445,14 +515,90 @@ APowerLines::APowerLines()
 void APowerLines::BeginPlay()
 {
     Super::BeginPlay();
-    struct FPole { int32 Kind; double X,Y; };
-    const FPole Poles[] = {
+    StreamPower(FIntPoint::ZeroValue,true);
+    for (TActorIterator<AMapBoundary> Map(GetWorld()); Map; ++Map)
+        for (FIntPoint Cell : Map->LoadedCells()) StreamPower(Cell,true);
+}
+
+namespace TownPower
+{
+    FIntPoint CellAt(double X,double Y)
+    {
+        return FIntPoint(FMath::FloorToInt(X/AMapBoundary::TileSize+.5),FMath::FloorToInt(Y/AMapBoundary::TileSize+.5));
+    }
+
+    bool Terrain(UWorld* World,double X,double Y,FVector& Base)
+    {
+        TArray<FHitResult> Hits;
+        World->LineTraceMultiByObjectType(Hits,FVector(X,Y,50000),FVector(X,Y,-50000),
+            FCollisionObjectQueryParams(ECC_WorldStatic));
+        for (const auto& Hit : Hits)
+            if (Hit.GetActor() && Hit.GetActor()->IsA<ALandscapeProxy>())
+            {
+                Base=Hit.ImpactPoint;
+                return true;
+            }
+        return false;
+    }
+
+    struct FPole
+    {
+        int32 Kind;
+        double X,Y;
+        FIntPoint Tile() const { return CellAt(X,Y); }
+    };
+    constexpr FPole Poles[] = {
 #include "Poles.inc"
     };
     struct FWire { int32 A,B; };
-    const FWire Wires_[] = {
+    constexpr FWire Wires_[] = {
 #include "PoleWires.inc"
     };
+    struct FIndex
+    {
+        TMultiMap<FIntPoint,int32> ByCell;
+        TArray<FVector2D> Along;
+        TMultiMap<FIntPoint,int32> Spans;
+        FIndex()
+        {
+            Along.Init(FVector2D::ZeroVector,UE_ARRAY_COUNT(Poles));
+            for (int32 I=0; I<UE_ARRAY_COUNT(Poles); ++I) ByCell.Add(Poles[I].Tile(),I);
+            for (int32 I=0; I<UE_ARRAY_COUNT(Wires_); ++I)
+            {
+                const auto& W=Wires_[I];
+                const auto& A=Poles[W.A];
+                const auto& B=Poles[W.B];
+                Spans.Add(A.Tile(),I);
+                if (A.Tile()!=B.Tile()) Spans.Add(B.Tile(),I);
+                FVector2D Dir(B.X-A.X,B.Y-A.Y);
+                Dir.Normalize();
+                for (int32 End : {W.A,W.B})
+                    Along[End]+=(Along[End]|Dir)<0 ? -Dir : Dir;
+            }
+        }
+    };
+}
+
+void APowerLines::StreamPower(FIntPoint Cell,bool Open)
+{
+    using namespace TownPower;
+    static const FIndex Index;
+    if (!Open)
+    {
+        for (auto It=Supports.CreateKeyIterator(Cell); It; ++It)
+            if (auto* Mesh=It.Value().Get()) Mesh->DestroyComponent();
+        Supports.Remove(Cell);
+        for (auto It=Index.ByCell.CreateConstKeyIterator(Cell); It; ++It) Tops.Remove(It.Value());
+        for (auto It=Lines.CreateIterator(); It; ++It)
+            if (It.Key().Key==Cell || It.Key().Value==Cell)
+            {
+                if (auto* Mesh=It.Value().Get()) Mesh->DestroyComponent();
+                It.RemoveCurrent();
+            }
+        return;
+    }
+    if (Supports.Contains(Cell) || !Index.ByCell.Contains(Cell)) return;
+    UInstancedStaticMeshComponent* Types[3];
     // Mesh and height in cm per kind: electric, utility, street light.
     const TCHAR* Paths[] = {
         TEXT("/Game/Utility/wood_pole_01.wood_pole_01"),
@@ -464,31 +610,25 @@ void APowerLines::BeginPlay()
     {
         Meshes[I] = LoadObject<UStaticMesh>(nullptr,Paths[I]);
         if (!Meshes[I]) { UE_LOG(LogTemp,Warning,TEXT("Pole meshes missing, skipping power lines.")); return; }
-        auto* Type = NewObject<UInstancedStaticMeshComponent>(this,*FString::Printf(TEXT("Pole%d"),I));
+        auto* Type = NewObject<UInstancedStaticMeshComponent>(this);
         Type->SetupAttachment(RootComponent);
         Type->SetStaticMesh(Meshes[I]);
         Type->SetCollisionProfileName(TEXT("BlockAll"));
         Type->RegisterComponent();
-        Types.Add(Type);
+        Types[I]=Type;
+        Supports.Add(Cell,Type);
     }
 
-    const int32 Count = UE_ARRAY_COUNT(Poles);
-    TArray<FVector> Base; Base.Init(FVector::ZeroVector,Count);
-    TArray<bool> Placed; Placed.Init(false,Count);
-    TArray<FVector2D> Along; Along.Init(FVector2D::ZeroVector,Count);
-    for (const FWire& W : Wires_)
+    const auto& Along=Index.Along;
+    for (auto It=Index.ByCell.CreateConstKeyIterator(Cell); It; ++It)
     {
-        FVector2D Dir(Poles[W.B].X-Poles[W.A].X,Poles[W.B].Y-Poles[W.A].Y);
-        Dir.Normalize();
-        Along[W.A] += Dir; Along[W.B] += Dir;   // a pole's line direction, both spans pointing the same way
-    }
-    for (int32 I=0;I<Count;++I)
-    {
-        FHitResult Ground;
-        const FVector Top(Poles[I].X,Poles[I].Y,12000);
-        if (!GetWorld()->LineTraceSingleByChannel(Ground,Top,Top-FVector(0,0,20000),ECC_WorldStatic)) continue;
-        Placed[I] = true;
-        Base[I] = Ground.ImpactPoint;
+        const int32 I=It.Value();
+        FVector Base;
+        if (!Terrain(GetWorld(),Poles[I].X,Poles[I].Y,Base))
+        {
+            UE_LOG(LogTemp,Warning,TEXT("No terrain for power pole %d"),I);
+            continue;
+        }
         const int32 K = Poles[I].Kind;
         const FBoxSphereBounds B = Meshes[K]->GetBounds();
         const double Scale = Heights[K]/FMath::Max(1.,B.BoxExtent.Z*2);
@@ -497,56 +637,70 @@ void APowerLines::BeginPlay()
         if (K == 2) Yaw += 90;
         const FQuat Rot = FRotator(0,Yaw,0).Quaternion();
         const FVector Pivot = FVector(B.Origin.X,B.Origin.Y,B.Origin.Z-B.BoxExtent.Z)*Scale;
-        Types[K]->AddInstance(FTransform(Rot,Ground.ImpactPoint - Rot.RotateVector(Pivot),FVector(Scale)));
-        Base[I].Z += Heights[K]*.96;   // wires leave just under the top
+        Types[K]->AddInstance(FTransform(Rot,Base - Rot.RotateVector(Pivot),FVector(Scale)));
+        Base.Z+=Heights[K]*.96;
+        Tops.Add(I,Base);
     }
+    if (GetNetMode()==NM_DedicatedServer) return;
 
-    // Wires: three sagging conductors per span, thin four-sided tubes.
-    Wires = NewObject<UProceduralMeshComponent>(this,TEXT("Wires"));
-    Wires->SetupAttachment(RootComponent);
-    Wires->RegisterComponent();
-    TArray<FVector> V; TArray<int32> T; TArray<FVector> N; TArray<FVector2D> UV;
-    const double Radius = 1.6;
-    for (const FWire& W : Wires_)
+    // A seam mesh exists only while both of its endpoints are loaded.
+    using FPair=TPair<FIntPoint,FIntPoint>;
+    TMap<FPair,TArray<int32>> Groups;
+    for (auto It=Index.Spans.CreateConstKeyIterator(Cell); It; ++It)
     {
-        if (!Placed[W.A] || !Placed[W.B] || Poles[W.A].Kind == 2) continue;
-        const FVector A = Base[W.A], B = Base[W.B];
-        const FVector Run = (B-A).GetSafeNormal2D();
-        const FVector Side(-Run.Y,Run.X,0);
-        const double Span = FVector::Dist2D(A,B);
-        const int32 Steps = FMath::Clamp(FMath::CeilToInt(Span/300.),4,24);
-        for (double Offset : {-80.,0.,80.})
-        {
-            const double Drop = Offset == 0 ? 0. : -25.;
-            int32 First = V.Num();
-            for (int32 S=0;S<=Steps;++S)
-            {
-                const double U = double(S)/Steps;
-                FVector P = FMath::Lerp(A,B,U) + Side*Offset + FVector(0,0,Drop);
-                P.Z -= Span*.018*4.*U*(1.-U);   // catenary, about 1.8% sag
-                for (int32 R=0;R<4;++R)
-                {
-                    const double Angle = R*HALF_PI;
-                    const FVector Out = Side*FMath::Cos(Angle) + FVector(0,0,FMath::Sin(Angle));
-                    V.Add(P + Out*Radius); N.Add(Out); UV.Add(FVector2D(U,R*.25));
-                }
-            }
-            for (int32 S=0;S<Steps;++S)
-                for (int32 R=0;R<4;++R)
-                {
-                    const int32 A0 = First+S*4+R, A1 = First+S*4+(R+1)%4, B0 = A0+4, B1 = A1+4;
-                    T.Append({A0,B0,A1, A1,B0,B1});
-                }
-        }
+        const auto& W=Wires_[It.Value()];
+        if (Tops.Contains(W.A) && Tops.Contains(W.B))
+            Groups.FindOrAdd(FPair(Poles[W.A].Tile(),Poles[W.B].Tile())).Add(It.Value());
     }
-    Wires->CreateMeshSection(0,V,T,N,UV,TArray<FColor>(),TArray<FProcMeshTangent>(),false);
-    Wires->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-    Wires->bCastDynamicShadow = false;
-    if (auto* Paint = LoadObject<UMaterialInterface>(nullptr,TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
+    for (const auto& Group : Groups)
     {
-        auto* M = UMaterialInstanceDynamic::Create(Paint,this);
-        M->SetVectorParameterValue(TEXT("Color"),FLinearColor(.015f,.015f,.017f));
-        Wires->SetMaterial(0,M);
+        auto* Wires=NewObject<UProceduralMeshComponent>(this);
+        Lines.Add(Group.Key,Wires);
+        Wires->SetupAttachment(RootComponent);
+        Wires->RegisterComponent();
+        TArray<FVector> V; TArray<int32> T; TArray<FVector> N; TArray<FVector2D> UV;
+        const double Radius = 1.6;
+        for (int32 Id : Group.Value)
+        {
+            const auto& W=Wires_[Id];
+            const FVector A=Tops.FindChecked(W.A), B=Tops.FindChecked(W.B);
+            const FVector Run = (B-A).GetSafeNormal2D();
+            const FVector Side(-Run.Y,Run.X,0);
+            const double Span = FVector::Dist2D(A,B);
+            const int32 Steps = FMath::Clamp(FMath::CeilToInt(Span/300.),4,24);
+            for (double Offset : {-80.,0.,80.})
+            {
+                const double Drop = Offset == 0 ? 0. : -25.;
+                int32 First = V.Num();
+                for (int32 S=0;S<=Steps;++S)
+                {
+                    const double U = double(S)/Steps;
+                    FVector P = FMath::Lerp(A,B,U) + Side*Offset + FVector(0,0,Drop);
+                    P.Z -= Span*.018*4.*U*(1.-U);   // catenary, about 1.8% sag
+                    for (int32 R=0;R<4;++R)
+                    {
+                        const double Angle = R*HALF_PI;
+                        const FVector Out = Side*FMath::Cos(Angle) + FVector(0,0,FMath::Sin(Angle));
+                        V.Add(P + Out*Radius); N.Add(Out); UV.Add(FVector2D(U,R*.25));
+                    }
+                }
+                for (int32 S=0;S<Steps;++S)
+                    for (int32 R=0;R<4;++R)
+                    {
+                        const int32 A0 = First+S*4+R, A1 = First+S*4+(R+1)%4, B0 = A0+4, B1 = A1+4;
+                        T.Append({A0,B0,A1, A1,B0,B1});
+                    }
+            }
+        }
+        Wires->CreateMeshSection(0,V,T,N,UV,TArray<FColor>(),TArray<FProcMeshTangent>(),false);
+        Wires->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Wires->bCastDynamicShadow = false;
+        if (auto* Paint = LoadObject<UMaterialInterface>(nullptr,TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
+        {
+            auto* M = UMaterialInstanceDynamic::Create(Paint,this);
+            M->SetVectorParameterValue(TEXT("Color"),FLinearColor(.015f,.015f,.017f));
+            Wires->SetMaterial(0,M);
+        }
     }
 }
 
@@ -606,6 +760,15 @@ namespace
 void ATransmissionLine::BeginPlay()
 {
     Super::BeginPlay();
+    bool South=false;
+    for (TActorIterator<AMapBoundary> Map(GetWorld()); Map; ++Map)
+        South=Map->LoadedCells().Contains(FIntPoint(0,1));
+    BuildTowers(South);
+}
+
+void ATransmissionLine::BuildTowers(bool South)
+{
+    if (Steel) Steel->DestroyComponent();
     // Towers every 330 m along the corridor centerline.
     TArray<FVector2D> Spots; TArray<double> Yaws;
     {
@@ -631,12 +794,12 @@ void ATransmissionLine::BeginPlay()
     const double Height = 3000, BeamTop = 3000, BeamLow = 2300, Arm = 1400, ColumnY = 700;
     for (int32 I=0;I<Spots.Num();++I)
     {
-        FHitResult Ground;
-        const FVector Top(Spots[I].X,Spots[I].Y,15000);
+        FVector Ground;
         FTower Tower{false,FVector::ZeroVector,FQuat::Identity};
-        if (GetWorld()->LineTraceSingleByChannel(Ground,Top,Top-FVector(0,0,30000),ECC_WorldStatic))
+        if ((South || Spots[I].Y<AMapBoundary::TileSize/2) &&
+            TownPower::Terrain(GetWorld(),Spots[I].X,Spots[I].Y,Ground))
         {
-            Tower = FTower{true,Ground.ImpactPoint - FVector(0,0,60),FRotator(0,Yaws[I],0).Quaternion()};
+            Tower = FTower{true,Ground - FVector(0,0,60),FRotator(0,Yaws[I],0).Quaternion()};
             // Line direction is local X; the crossarms run along local Y.
             const FVector O = Tower.Origin; const FQuat Q = Tower.Rot;
             auto W = [&](double X,double Y,double Z) { return O + Q.RotateVector(FVector(X,Y,Z)); };
@@ -719,7 +882,7 @@ void ATransmissionLine::BeginPlay()
         }
     }
 
-    Steel = NewObject<UProceduralMeshComponent>(this,TEXT("Steel"));
+    Steel = NewObject<UProceduralMeshComponent>(this);
     Steel->SetupAttachment(RootComponent);
     Steel->RegisterComponent();
     Steel->CreateMeshSection(0,Frame.V,Frame.T,Frame.N,Frame.UV,TArray<FColor>(),TArray<FProcMeshTangent>(),false);
@@ -735,3 +898,131 @@ void ATransmissionLine::BeginPlay()
         Steel->SetMaterial(1,Wire);
     }
 }
+
+#if WITH_EDITOR
+static FAutoConsoleCommandWithWorld PowerCheck(TEXT("GoffTestPower"),
+    TEXT("Verify streamed poles and wire groups in a standalone game."),
+    FConsoleCommandWithWorldDelegate::CreateLambda([](UWorld* World)
+{
+    if (!World || !World->IsGameWorld() || World->GetNetMode()!=NM_Standalone) return;
+    for (TActorIterator<AMapBoundary> It(World); It; ++It) It->CheckPower();
+}));
+
+void AMapBoundary::CheckPower()
+{
+    using namespace TownPower;
+    TActorIterator<APowerLines> Power(GetWorld());
+    auto* PC=GetWorld()->GetFirstPlayerController();
+    APawn* Pawn=PC ? PC->GetPawn() : nullptr;
+    if (!Power || !Pawn) return;
+    const FVector Start=Pawn->GetActorLocation();
+    int32 Failures=0;
+    TSet<int32> Seen,Linked;
+    TArray<FIntPoint> Cells;
+    Streams.GetKeys(Cells);
+    Cells.Add(FIntPoint::ZeroValue);
+    // Visit cell centers and seam midpoints, then unload back to the pilot.
+    TArray<FVector> Stops;
+    for (auto Cell : Cells) Stops.Emplace(Cell.X*TileSize,Cell.Y*TileSize,15000);
+    for (const auto& W : Wires_)
+        if (Poles[W.A].Tile()!=Poles[W.B].Tile())
+            Stops.AddUnique(FVector((Poles[W.A].X+Poles[W.B].X)/2,(Poles[W.A].Y+Poles[W.B].Y)/2,15000));
+    Stops.Add(Start);
+    for (const FVector& Stop : Stops)
+    {
+        Pawn->SetActorLocation(Stop,false,nullptr,ETeleportType::TeleportPhysics);
+        UpdateStreaming();
+        GetWorld()->FlushLevelStreaming(EFlushLevelStreamingType::Full);
+        UpdateStreaming();
+        auto Loaded=[&](FIntPoint Cell){return Cell==FIntPoint::ZeroValue || VisibleTiles.Contains(Cell);};
+        int32 Count=0;
+        for (int32 I=0; I<UE_ARRAY_COUNT(Poles); ++I)
+            if (Loaded(Poles[I].Tile()))
+            {
+                ++Count;
+                if (Power->Tops.Contains(I)) Seen.Add(I);
+                else ++Failures;
+            }
+        int32 Instances=0;
+        for (const auto& Item : Power->Supports)
+            if (Item.Value.IsValid()) Instances+=Item.Value->GetInstanceCount();
+        if (Count!=Instances || Count!=Power->Tops.Num()) ++Failures;
+        for (int32 I=0; I<UE_ARRAY_COUNT(Wires_); ++I)
+        {
+            const auto& W=Wires_[I];
+            const auto A=Poles[W.A].Tile(), B=Poles[W.B].Tile();
+            auto* Mesh=Power->Lines.FindRef(TPair<FIntPoint,FIntPoint>(A,B)).Get();
+            if (Loaded(A) && Loaded(B))
+            {
+                if (Mesh && Mesh->GetNumSections()) Linked.Add(I);
+                else ++Failures;
+            }
+            else if (Mesh) ++Failures;
+        }
+    }
+    if (Seen.Num()!=UE_ARRAY_COUNT(Poles) || Linked.Num()!=UE_ARRAY_COUNT(Wires_)) ++Failures;
+    UE_LOG(LogTemp,Display,TEXT("Power check supports=%d spans=%d failures=%d"),Seen.Num(),Linked.Num(),Failures);
+}
+
+static FAutoConsoleCommandWithWorld MailboxCheck(TEXT("GoffTestMailboxes"),
+    TEXT("Check streamed mailbox placement in a disposable standalone game."),
+    FConsoleCommandWithWorldDelegate::CreateLambda([](UWorld* World)
+{
+    if (!World || !World->IsGameWorld() || World->GetNetMode()!=NM_Standalone) return;
+    for (TActorIterator<AMapBoundary> It(World); It; ++It) It->CheckMailboxes();
+}));
+
+void AMapBoundary::CheckMailboxes()
+{
+    auto* PC=GetWorld()->GetFirstPlayerController();
+    APawn* Pawn=PC ? PC->GetPawn() : nullptr;
+    if (!Pawn) return;
+    const FTransform Start=Pawn->GetActorTransform();
+    int32 Passed=0,Failures=0;
+    TArray<FIntPoint> Cells;
+    Streams.GetKeys(Cells);
+    Cells.Add(FIntPoint::ZeroValue);
+    for (FIntPoint Cell : Cells)
+    {
+        const FVector Center(Cell.X*TileSize,Cell.Y*TileSize,15000);
+        Pawn->SetActorLocation(Center,false,nullptr,ETeleportType::TeleportPhysics);
+        UpdateStreaming();
+        GetWorld()->FlushLevelStreaming(EFlushLevelStreamingType::Full);
+        UpdateStreaming();
+        TArray<FVector> Sources;
+        TArray<int32> Ids;
+        for (int32 I=0; I<UE_ARRAY_COUNT(TownPosts); ++I)
+        {
+            const auto& Post=TownPosts[I];
+            if (FMath::Abs(Post.X-Center.X)>=TileSize/2 || FMath::Abs(Post.Y-Center.Y)>=TileSize/2) continue;
+            Sources.Emplace(Post.X,Post.Y,Post.Z);
+            Ids.Add(I);
+        }
+        UpdateMailboxes(Sources);
+        for (int32 Id : Ids)
+        {
+            auto* Box=NearbyMail.FindRef(Id).Get();
+            if (!Box) { ++Failures; continue; }
+            const FVector P=Box->GetActorLocation();
+            TArray<FHitResult> Hits;
+            GetWorld()->LineTraceMultiByObjectType(Hits,P+FVector(0,0,200),P-FVector(0,0,200),
+                FCollisionObjectQueryParams::AllObjects,FCollisionQueryParams(TEXT("MailCheck"),true,Box));
+            const bool Grounded=Hits.ContainsByPredicate([&](const FHitResult& Hit)
+            {
+                return Hit.GetActor() && Hit.GetActor()->GetClass()->GetName().Contains(TEXT("Landscape"))
+                    && FMath::Abs(Hit.ImpactPoint.Z-P.Z)<10;
+            });
+            if (Grounded) ++Passed;
+            else
+            {
+                ++Failures;
+                UE_LOG(LogTemp,Display,TEXT("Mailbox off ground %d %s"),Id,*P.ToString());
+            }
+        }
+        UpdateMailboxes({});
+        if (NearbyMail.Num()) ++Failures;
+    }
+    Pawn->SetActorTransform(Start,false,nullptr,ETeleportType::TeleportPhysics);
+    UE_LOG(LogTemp,Display,TEXT("Mailbox check grounded=%d expected=%d failures=%d"),Passed,int32(UE_ARRAY_COUNT(TownPosts)),Failures);
+}
+#endif

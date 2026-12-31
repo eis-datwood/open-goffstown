@@ -34,7 +34,8 @@ namespace GoffSettings
                 {TEXT("Players"),TEXT("Player list (hold)"),EKeys::Tab},
                 {TEXT("PlayersPad"),TEXT("Player list, controller (hold)"),EKeys::Gamepad_Special_Left},
                 {TEXT("Drop"),TEXT("Drop held item"),EKeys::E},
-                {TEXT("DropPad"),TEXT("Drop held item, controller"),EKeys::Gamepad_RightThumbstick}};
+                {TEXT("DropPad"),TEXT("Drop held item, controller"),EKeys::Gamepad_RightThumbstick},
+                {TEXT("Map"),TEXT("Town map"),EKeys::M}};
             return Table[(int32)A];
         }
         TArray<FKey>& Keys()

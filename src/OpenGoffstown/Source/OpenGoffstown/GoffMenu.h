@@ -15,9 +15,16 @@ public:
     bool bStarted = false;
     void ShowMenu(bool bPause,bool bOpenCharacter = false);
     void HideMenu();
+    void OpenAtlas();
+    // Full-screen town map: pan with the mouse, zoom with the wheel.
+    bool bAtlas = false;
+    FVector2D AtlasCenter = FVector2D::ZeroVector;
+    double AtlasScale = .005;
+    bool bAtlasDrag = false;
+    FVector2D AtlasGrab = FVector2D::ZeroVector;
     bool bMovingMap = false;
     FVector2D MapPreview = FVector2D(1,0);
-    bool IsMenuOpen() const { return Menu.IsValid(); }
+    bool IsMenuOpen() const { return Menu.IsValid() || bAtlas; }
 private:
     TSharedPtr<class SWidget> Menu;
     TSharedPtr<class SVerticalBox> LanList;

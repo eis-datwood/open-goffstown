@@ -79,6 +79,7 @@ public:
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     // Server: put this walker behind the wheel.
     void Enter(AWalker* Walker);
+    void ReleaseDriveInput();
     bool HasFreeSeat() const;
     float SpeedKmh() const;
     // Server: a seated passenger steps out.

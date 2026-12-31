@@ -41,11 +41,18 @@ public:
     // One tile edge in centimeters. Matches the 1008 m pilot landscape.
 #if WITH_EDITOR
     void CheckSchoolRoute();
+    void CheckMailboxes();
+    void CheckPower();
     void LoadSchoolForPhoto();
 #endif
+    const TArray<FIntPoint>& LoadedCells() const { return VisibleTiles; }
+    bool TravelReady(FVector At) const;
     static constexpr double TileSize = 100800.;
 private:
     void UpdateStreaming();
+    void UpdateMailboxes(const TArray<FVector>& Sources);
+    TMap<int32,TWeakObjectPtr<AMailbox>> NearbyMail;
+    TSet<int32> BrokenMail;
     TMap<FIntPoint,TWeakObjectPtr<class ULevelStreamingDynamic>> Streams;
     TArray<FIntPoint> VisibleTiles;
     double NextStreamCheck = 0;
@@ -83,7 +90,7 @@ private:
 };
 
 // Utility poles from the town's mapped pole points, strung with sagging wires.
-// Every machine builds the same fixed table in BeginPlay, like AForest.
+// Each machine builds poles for its visible terrain and spans between loaded cells.
 UCLASS()
 class APowerLines : public AActor
 {
@@ -91,9 +98,14 @@ class APowerLines : public AActor
 public:
     APowerLines();
     virtual void BeginPlay() override;
+    void StreamPower(FIntPoint Cell,bool Open);
+#if WITH_EDITOR
+    friend class AMapBoundary;
+#endif
 private:
-    UPROPERTY() TArray<TObjectPtr<class UInstancedStaticMeshComponent>> Types;
-    UPROPERTY() TObjectPtr<class UProceduralMeshComponent> Wires;
+    TMultiMap<FIntPoint,TWeakObjectPtr<class UInstancedStaticMeshComponent>> Supports;
+    TMap<TPair<FIntPoint,FIntPoint>,TWeakObjectPtr<class UProceduralMeshComponent>> Lines;
+    TMap<int32,FVector> Tops;
 };
 
 // True inside the cleared transmission corridor (no trees grow there).
@@ -107,6 +119,7 @@ class ATransmissionLine : public AActor
     GENERATED_BODY()
 public:
     ATransmissionLine();
+    void BuildTowers(bool South);
     virtual void BeginPlay() override;
 private:
     UPROPERTY() TObjectPtr<class UProceduralMeshComponent> Steel;

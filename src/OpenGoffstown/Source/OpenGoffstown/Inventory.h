@@ -15,6 +15,7 @@ struct FItemDef
     float Cooldown; // Seconds per swing. The blow lands 55 percent through it.
     bool bLight;    // Left click toggles a light instead of swinging.
 };
+TConstArrayView<FItemDef> GoffItemCatalog();
 const FItemDef* FindItem(FName Id);
 
 // An item is a few primitives in a frame where +Z runs up the handle and the

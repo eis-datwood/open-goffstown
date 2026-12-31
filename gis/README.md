@@ -10,6 +10,27 @@ Begin with the [town GIS and street index](https://www.goffstownnh.gov/400/Maps)
 
 ## Alene Lane pilot
 
+### Neighborhood mailboxes
+
+**Power lines**. After baking the terrain and building footprints for every cell in `tiles.csv`, run `python gis/poles.py` before regenerating mailboxes. This queries municipal layers 152, 154, 160 and 153 through `town.features`. Cached tile responses live under `gis/raw/power_X_Y`. Keep both generated tables (`Poles.inc` and `PoleWires.inc`) together. Locations within one metre share a support. Wires are inferred across tile boundaries between supports of the same kind up to 120 m apart, avoiding buildings and outbuildings. Standalone streetlights have no wires. Run `tools/test-power.ps1` after rebuilding the editor.
+
+The separate steel line follows `Corridor.inc`. Extend its estimated centerline from vegetation gaps when adding coverage and update the tower streaming trigger in `MapFeatures.cpp` beyond cell (0,1). Tower spacing and alignment are visual estimates.
+
+**When expanding the map**, use [neighborhood_mail.py](neighborhood_mail.py). The [school corridor workflow](#school-corridor) below includes the mailbox steps in build order.
+
+1. Add cells to [tiles.csv](tiles.csv) and bake them first. The generator reads the pilot and every listed tile's `town-local.json` and `AleneLane.png`, the streamed tree tables, and the pilot tree, pole and mailbox tables. Run it for the whole map so buildings crossing a seam count once.
+2. Run `python gis/neighborhood_mail.py` from the repository root. It writes [NeighborhoodMail.inc](../src/OpenGoffstown/Source/OpenGoffstown/NeighborhoodMail.inc) with site numbers, world XYZ in centimeters, yaw and street names. Include the regenerated table with the source changes. Keep raw responses local.
+3. Review the change in address count, centerline gaps, driveway-only placements and omissions. Check new street names and residential use categories if houses appear to be missing. The script stops before replacing the table if a matched site has no clear position. Fix the matching or placement rule and rerun.
+4. Rebuild the editor, import new levels and run [test-mailboxes.ps1](../tools/test-mailboxes.ps1). Expect grounded and expected counts to match with zero failures. This checks terrain height and unloading. Inspect shared frontages and driveway-only cases in game to verify the street side and number. Repackage with `./tools/package.ps1` to update the Windows client.
+
+**Address teleport** uses these same two compiled mailbox tables. The neighborhood rows include the municipal street name and suffix. `TownTravel.cpp` builds the search list from the tables, even when a mailbox is unloaded or broken. Each stop starts two metres along the verge from the post and faces away from the road. The MMS entrance is a separate fixed stop. After expanding coverage, update the expected search count in `CheckTravel` (one per address plus the school), review prefix collisions and run [test-travel.ps1](../tools/test-travel.ps1).
+
+**Alene Lane stays separate.** [mailboxes.py](mailboxes.py) regenerates only the pilot's `addresses.csv` and `Mailboxes.inc`, including the manual placement at 62. The neighborhood generator skips ALENE and checks for 14 original posts. If that street changes, update the pilot and its count check together.
+
+**Data sources.** See `mail-parcels` and `mail-roads` in [sources.csv](sources.csv). Parcel layer 1 supplies site numbers, street names, use descriptions and parcel outlines. Planimetric layer 150 supplies named street centerlines. Request only these fields and geometry. The script caches responses by query bounds in `gis/raw/mail-*.json`. To refresh unchanged bounds, archive the corresponding cache files before rerunning. If ArcGIS reports a transfer limit, split the query or implement pagination before using the results.
+
+The generator matches building centroids to residential parcels and deduplicates by street and site number. It prefers clear verges beside driveway mouths, then tries other frontage positions and a driveway fallback. Shared-parcel groupings are estimates. The December 2026 baseline was 395 generated posts plus 14 on Alene Lane across seven levels. One Locust Hill site used the driveway fallback.
+
 ### School corridor
 
 The AleneTown level stays loaded at (0,0). Each line of tiles.csv adds one 1,008 m square east and south in integer grid coordinates. Neighbor maps contain local Landscape and collision meshes. Unreal applies the grid translation when streaming. A 400 m loading margin and a 600 m unloading margin reduce churn. The server considers every possessed player. Clients use local players. A wall opens only after the neighbor becomes visible. Tree transforms are in local centimeters and grouped by species into hierarchical instances. The HUD caches at most four map sheets.
@@ -20,9 +41,11 @@ Use the pilot terrain, processed Alene files, RoadSurface and licensed tree mesh
 python gis/tiles.py
 python gis/stitch.py
 python gis/minimap.py
+python gis/neighborhood_mail.py
 python gis/check_school.py
 # Build OpenGoffstownEditor before running these commands.
 ./tools/import-tiles.ps1
+./tools/test-mailboxes.ps1
 ./tools/test-school.ps1
 ```
 

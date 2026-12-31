@@ -58,4 +58,4 @@ Instructions for anyone, human or tool, changing this repository.
 
 ## Documents to keep current
 
-Update `docs/plan.md` and the changelog in `docs/changelog/index.html` (newest first, dated) when behavior changes. Credits for any new asset go in `CREDITS.md`.
+Update `docs/plan.md` and the changelog in `docs/changelog/index.md` (newest first, dated) when behavior changes. Credits for any new asset go in `CREDITS.md`.
