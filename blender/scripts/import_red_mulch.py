@@ -30,35 +30,72 @@ def texture(kind, srgb):
 tex = {'BaseColor': texture('BaseColor', True), 'Normal': texture('Normal', False), 'Roughness': texture('Roughness', False)}
 path = dest + '/M_RedMulch'
 mat = assets.load_asset(path) if assets.does_asset_exist(path) else tools.create_asset('M_RedMulch', dest, u.Material, u.MaterialFactoryNew())
-pos = edit.create_material_expression(mat, u.MaterialExpressionWorldPosition, -1100, 0)
-xy = edit.create_material_expression(mat, u.MaterialExpressionComponentMask, -900, 0)
+edit.delete_all_material_expressions(mat)
+mat.set_editor_property('two_sided', True)
+row = [0]
+
+
+def node(cls, x, y):
+    return edit.create_material_expression(mat, cls, x, y)
+
+
+def const(value, y):
+    n = node(u.MaterialExpressionConstant, -1300, y)
+    n.set_editor_property('r', value)
+    return n
+
+
+def mul(a, b, x, y, pa='', pb=''):
+    m = node(u.MaterialExpressionMultiply, x, y)
+    edit.connect_material_expressions(a, pa, m, 'A')
+    edit.connect_material_expressions(b, pb, m, 'B')
+    return m
+
+
+world = node(u.MaterialExpressionWorldPosition, -1500, 0)
+xy = node(u.MaterialExpressionComponentMask, -1400, 0)
 xy.set_editor_property('r', True)
 xy.set_editor_property('g', True)
 xy.set_editor_property('b', False)
-scale = edit.create_material_expression(mat, u.MaterialExpressionConstant, -900, 150)
-scale.set_editor_property('r', 1.0/60.0)
-uv = edit.create_material_expression(mat, u.MaterialExpressionMultiply, -700, 0)
-edit.connect_material_expressions(pos, '', xy, '')
-edit.connect_material_expressions(xy, '', uv, 'A')
-edit.connect_material_expressions(scale, '', uv, 'B')
-for kind, prop, y, sampler, pin in (('BaseColor', u.MaterialProperty.MP_BASE_COLOR, -300, u.MaterialSamplerType.SAMPLERTYPE_COLOR, 'RGB'),
-                                    ('Normal', u.MaterialProperty.MP_NORMAL, 0, u.MaterialSamplerType.SAMPLERTYPE_NORMAL, 'RGB'),
-                                    ('Roughness', u.MaterialProperty.MP_ROUGHNESS, 300, u.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR, 'R')):
-    node = edit.create_material_expression(mat, u.MaterialExpressionTextureSample, -500, y)
-    node.set_editor_property('texture', tex[kind])
-    node.set_editor_property('sampler_type', sampler)
-    edit.connect_material_expressions(uv, '', node, 'UVs')
-    if kind == 'BaseColor':
-        # The scan is raspberry red; a warmer tint gives the red-brown of real bark mulch.
-        tint = edit.create_material_expression(mat, u.MaterialExpressionConstant3Vector, -500, -500)
-        tint.set_editor_property('constant', u.LinearColor(0.85, 0.75, 0.4, 1))
-        mix = edit.create_material_expression(mat, u.MaterialExpressionMultiply, -250, -300)
-        edit.connect_material_expressions(node, 'RGB', mix, 'A')
-        edit.connect_material_expressions(tint, '', mix, 'B')
-        edit.connect_material_property(mix, '', prop)
-        continue
-    edit.connect_material_property(node, pin, prop)
-mat.set_editor_property('two_sided', True)
+edit.connect_material_expressions(world, '', xy, '')
+
+
+def sample(texture, per_cm, y, sampler):
+    """A texture laid out by world position, one repeat per `per_cm` centimeters."""
+    uv = mul(xy, const(1.0/per_cm, y + 100), -1100, y)
+    t = node(u.MaterialExpressionTextureSample, -900, y)
+    t.set_editor_property('texture', texture)
+    t.set_editor_property('sampler_type', sampler)
+    edit.connect_material_expressions(uv, '', t, 'UVs')
+    return t
+
+
+# Chunky structure from the Forest Mulch scan already in the project (as at 62 Alene Lane), at two scales so the repeat does
+# not show, then warmed to red-brown. The red Megascans mulch blends in for its color variation.
+forest = assets.load_asset('/Game/Utility/Mulch/T_Mulch_BaseColor')
+forest_n = assets.load_asset('/Game/Utility/Mulch/T_Mulch_Normal')
+fa = sample(forest, 100, -600, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+fb = sample(forest, 37, -300, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+fmix = node(u.MaterialExpressionLinearInterpolate, -650, -450)
+edit.connect_material_expressions(fa, 'RGB', fmix, 'A')
+edit.connect_material_expressions(fb, 'RGB', fmix, 'B')
+half = const(0.5, -450)
+edit.connect_material_expressions(half, '', fmix, 'Alpha')
+warm = node(u.MaterialExpressionConstant3Vector, -650, -250)
+warm.set_editor_property('constant', u.LinearColor(2.2, 0.85, 0.5, 1))
+chunks = mul(fmix, warm, -450, -400)
+red = sample(tex['BaseColor'], 150, 0, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+tint = node(u.MaterialExpressionConstant3Vector, -650, 150)
+tint.set_editor_property('constant', u.LinearColor(0.85, 0.75, 0.4, 1))
+redtint = mul(red, tint, -450, 50, 'RGB', '')
+final = node(u.MaterialExpressionLinearInterpolate, -250, -200)
+edit.connect_material_expressions(chunks, '', final, 'A')
+edit.connect_material_expressions(redtint, '', final, 'B')
+edit.connect_material_expressions(const(0.35, 250), '', final, 'Alpha')
+edit.connect_material_property(final, '', u.MaterialProperty.MP_BASE_COLOR)
+normal = sample(forest_n, 100, 300, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+edit.connect_material_property(normal, 'RGB', u.MaterialProperty.MP_NORMAL)
+edit.connect_material_property(const(0.95, 400), '', u.MaterialProperty.MP_ROUGHNESS)
 edit.recompile_material(mat)
 assets.save_loaded_asset(mat, False)
 print('MULCHCHECK saved')
