@@ -4,7 +4,7 @@
 
 ### Position command
 
-Type `/pos` in chat to see where you stand: world X, Y and Z in centimeters, your facing and the terrain tile. It is meant for placing things on the map exactly.
+Type `/pos` in chat to see where you stand: world X, Y and Z in centimeters, your facing and the terrain tile. It also copies the line to your clipboard, and is meant for placing things on the map exactly.
 
 ### 1 Tibbetts Hill Rd
 

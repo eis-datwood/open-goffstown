@@ -1,6 +1,7 @@
 #include "GoffHUD.h"
 #include "Misc/FileHelper.h"
 #include "Misc/App.h"
+#include "HAL/PlatformApplicationMisc.h"
 #include "Engine/UserInterfaceSettings.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerState.h"
@@ -641,7 +642,9 @@ void AGoffController::ServerChat_Implementation(const FString& Body)
             {
                 const FVector At = Body->GetActorLocation();
                 const FIntPoint Tile(FMath::FloorToInt(At.X/100800. + .5),FMath::FloorToInt(At.Y/100800. + .5));
-                ClientChat(FString::Printf(TEXT("pos  X=%.0f  Y=%.0f  Z=%.0f  yaw=%.0f  tile %d,%d"),At.X,At.Y,At.Z,Body->GetActorRotation().Yaw,Tile.X,Tile.Y));
+                const FString Line = FString::Printf(TEXT("X=%.0f Y=%.0f Z=%.0f yaw=%.0f tile %d,%d"),At.X,At.Y,At.Z,Body->GetActorRotation().Yaw,Tile.X,Tile.Y);
+                ClientCopy(Line);
+                ClientChat(TEXT("pos  ") + Line + TEXT("   (copied to the clipboard)"));
             }
             else ClientChat(TEXT("No position: you have no body right now."));
             return;
@@ -681,6 +684,11 @@ void AGoffController::ServerChat_Implementation(const FString& Body)
     const FString Line = Clean(PlayerState->GetPlayerName().Left(24)) + TEXT("  >  ") + Message;
     for (auto It=GetWorld()->GetPlayerControllerIterator(); It; ++It)
         if (auto* Target=Cast<AGoffController>(It->Get())) Target->ClientChat(Line);
+}
+
+void AGoffController::ClientCopy_Implementation(const FString& Text)
+{
+    FPlatformApplicationMisc::ClipboardCopy(*Text);
 }
 
 void AGoffController::ClientChat_Implementation(const FString& Line)
