@@ -44,35 +44,8 @@ for name, (r, g, b, rough) in palette.items():
     assets.save_loaded_asset(mat, False)
     materials[name] = mat
 
-# Red mulch: the project's Forest Mulch scan (brown) tinted red, laid out by world position so neighboring tiles join.
-mulch_path = mat_dest + '/M_MulchRed'
-mulch = assets.load_asset(mulch_path) if assets.does_asset_exist(mulch_path) else tools.create_asset('M_MulchRed', mat_dest, u.Material, u.MaterialFactoryNew())
-if not edit.get_material_property_input_node(mulch, u.MaterialProperty.MP_BASE_COLOR):
-    pos = edit.create_material_expression(mulch, u.MaterialExpressionWorldPosition, -1100, 0)
-    xy = edit.create_material_expression(mulch, u.MaterialExpressionComponentMask, -900, 0)
-    xy.set_editor_property('r', True)
-    xy.set_editor_property('g', True)
-    xy.set_editor_property('b', False)
-    scale = edit.create_material_expression(mulch, u.MaterialExpressionConstant, -900, 150)
-    scale.set_editor_property('r', 0.01)
-    uv = edit.create_material_expression(mulch, u.MaterialExpressionMultiply, -700, 0)
-    edit.connect_material_expressions(pos, '', xy, '')
-    edit.connect_material_expressions(xy, '', uv, 'A')
-    edit.connect_material_expressions(scale, '', uv, 'B')
-    tex = edit.create_material_expression(mulch, u.MaterialExpressionTextureSample, -500, 0)
-    tex.set_editor_property('texture', assets.load_asset('/Game/Utility/Mulch/T_Mulch_BaseColor'))
-    edit.connect_material_expressions(uv, '', tex, 'UVs')
-    tint = edit.create_material_expression(mulch, u.MaterialExpressionConstant3Vector, -500, 250)
-    tint.set_editor_property('constant', u.LinearColor(2.4, 0.9, 0.6, 1))
-    mix = edit.create_material_expression(mulch, u.MaterialExpressionMultiply, -250, 0)
-    edit.connect_material_expressions(tex, 'RGB', mix, 'A')
-    edit.connect_material_expressions(tint, '', mix, 'B')
-    edit.connect_material_property(mix, '', u.MaterialProperty.MP_BASE_COLOR)
-    rough = edit.create_material_expression(mulch, u.MaterialExpressionConstant, -250, 200)
-    rough.set_editor_property('r', 0.95)
-    edit.connect_material_property(rough, '', u.MaterialProperty.MP_ROUGHNESS)
-    edit.recompile_material(mulch)
-    assets.save_loaded_asset(mulch, False)
+# The mulch tiles use the red Megascans mulch from import_red_mulch.py.
+mulch = assets.load_asset('/Game/Utility/RedMulch/M_RedMulch')
 
 for name in ('SM_House1_Tibbetts', 'SM_TibbettsFence', 'SM_TibbettsHydrant', 'SM_TibbettsBollard', 'SM_TibbettsStop', 'SM_TibbettsMulch'):
     task = u.AssetImportTask()
