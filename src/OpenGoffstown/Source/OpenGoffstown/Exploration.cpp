@@ -18,6 +18,7 @@
 #include "Animation/AnimSingleNodeInstance.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SpotLightComponent.h"
+#include "Components/PointLightComponent.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMeshActor.h"
 #include "Net/UnrealNetwork.h"
@@ -410,6 +411,15 @@ AWalker::AWalker(const FObjectInitializer& Init)
     ViewRoot = CreateDefaultSubobject<USceneComponent>(TEXT("ViewRoot"));
     ViewRoot->SetupAttachment(Eyes);
     ViewRoot->SetRelativeLocation(FVector(58,26,-32));
+    ViewFill = CreateDefaultSubobject<UPointLightComponent>(TEXT("ViewFill"));
+    ViewFill->SetupAttachment(ViewRoot);
+    ViewFill->SetRelativeLocation(FVector(-6,-4,14));
+    ViewFill->SetIntensityUnits(ELightUnits::Candelas);
+    ViewFill->SetIntensity(40);
+    ViewFill->SetAttenuationRadius(90);
+    ViewFill->SetCastShadows(false);
+    ViewFill->SetLightingChannels(false,true,false);
+    ViewFill->SetVisibility(false);
     HandRoot = CreateDefaultSubobject<USceneComponent>(TEXT("HandRoot"));
     HandRoot->SetupAttachment(GetMesh(),TEXT("hand_r"));
 
@@ -616,6 +626,7 @@ void AWalker::RefreshHeld()
     if (EventTeam)
     {
         Beam->SetVisibility(false);
+        ViewFill->SetVisibility(false);
         return;
     }
     ItemParts(Id,Parts);
@@ -633,7 +644,11 @@ void AWalker::RefreshHeld()
         }
     for (UMaterialInstanceDynamic* Lens : Lenses)
         if (Lens) Lens->SetVectorParameterValue(TEXT("Color"),bTorch ? FLinearColor(1,.95,.6) : FLinearColor(.12,.12,.1));
-    Beam->SetVisibility(!EventTeam && bTorch && Id == TEXT("flashlight"));
+    const bool TorchOn = !EventTeam && bTorch && Id == TEXT("flashlight");
+    Beam->SetVisibility(TorchOn);
+    // The beam starts about 30 cm from the model in the owner's hand: keep it off that model.
+    for (auto& Part : ViewParts) if (Part) Part->SetLightingChannels(!TorchOn,TorchOn,false);
+    ViewFill->SetVisibility(TorchOn);
 }
 
 void AWalker::ApplyView()

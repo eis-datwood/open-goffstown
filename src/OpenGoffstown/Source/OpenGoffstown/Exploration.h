@@ -122,6 +122,8 @@ private:
     UPROPERTY() TObjectPtr<USpringArmComponent> Boom;
     UPROPERTY() TObjectPtr<UInventoryComponent> Inventory;
     UPROPERTY() TObjectPtr<USpotLightComponent> Beam;
+    // Soft fill for the held flashlight model so the beam itself does not blow it out.
+    UPROPERTY() TObjectPtr<class UPointLightComponent> ViewFill;
     UPROPERTY() TObjectPtr<USceneComponent> HandRoot;
     UPROPERTY() TObjectPtr<USceneComponent> ViewRoot;
     UPROPERTY() TArray<TObjectPtr<UPrimitiveComponent>> HeldParts;

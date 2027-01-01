@@ -29,3 +29,7 @@ The leaf blower uses the project?s private model, prepared for the game with a s
 The silver Q5 body and wheel are original project meshes. Dimensions come from the [2019 US Audi Q5 brochure](https://www.auto-brochures.com/makes/Audi/Q5/Audi_US%20Q5_2019.pdf#page=10). Audi and the four rings are trademarks of Audi AG. The vehicle uses the SportsCar skeleton, animation and physics assets from Epic Games' Unreal Engine Vehicle template.
 
 - Peels skin texture: photographic detail from the Quixel Megascans "Banana" scan (Fab, Standard License), baked into the Peels character textures. The source files stay in the git-ignored assets-private/ folder; only the baked result ships in the game.
+
+## Lake depths
+
+Glen Lake, Uncanoonuc Lake and Piscataquog River depths come from the lake bathymetry contours published by the New Hampshire Department of Environmental Services and NH Fish and Game through NH GRANIT. They are a rough estimate of depth and are not for navigation.

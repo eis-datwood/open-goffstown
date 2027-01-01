@@ -9,6 +9,8 @@ from urllib.parse import urlencode
 from urllib.request import urlopen
 
 import numpy as np
+from scipy.spatial import cKDTree
+from scipy.interpolate import LinearNDInterpolator, NearestNDInterpolator
 import rasterio
 import shapely as s
 from affine import Affine
@@ -18,8 +20,11 @@ from scipy.ndimage import distance_transform_edt
 
 import town
 
-PAD = 48          # metres of margin so the distance to the shore is right at tile seams
+PAD = 320         # metres of margin so the distance to the shore is right at tile seams
 BROOK_WIDTH = 1.8  # metres, centreline buffer for mapped streams that are lines only
+# Measured maximum depths in metres for lakes that have a survey, keyed by the town's Pond OBJECTID.
+# Glen Lake (Goffstown): maximum 52.1 ft, mean 19.5 ft (Long Term Variable Milfoil Management and Control Plan, 2008).
+LAKE_DEPTHS = {316: 15.9}
 LAYERS = {113: "River", 115: "Stream", 117: "Pond", 119: "Brook", 135: "Bridge"}
 
 
@@ -61,6 +66,51 @@ def tree(layer):
     items = shapes(layer)
     keys = list(items)
     return keys, s.STRtree([items[k] for k in keys])
+
+
+BATHY = "https://nhgeodata.unh.edu/nhgeodata/rest/services/EDP/Bathymetry_Lakes/MapServer/0"
+
+
+@lru_cache(maxsize=None)
+def bathy_lines():
+    """NH DES surveyed depth contours near the town: [(LineString, depth metres)]."""
+    cache = town.raw / "all-bathymetry.json"
+    if not cache.exists():
+        params = urlencode(dict(f="json", geometry="284000,4760000,297500,4772500", geometryType="esriGeometryEnvelope",
+                                inSR=26919, outSR=26919, where="1=1", outFields="LAKE,DEPTH", returnGeometry="true"))
+        result = json.load(urlopen(BATHY + "/query?" + params, timeout=120))
+        if "error" in result or result.get("exceededTransferLimit"): raise ValueError(result.get("error", "Incomplete"))
+        cache.write_text(json.dumps(result["features"]))
+    out = []
+    for f in json.loads(cache.read_text()):
+        g = f["geometry"]
+        out.append((s.MultiLineString(g["paths"]), float(f["attributes"]["DEPTH"]) * .3048))
+    return out
+
+
+@lru_cache(maxsize=None)
+def bathy_model(layer, key):
+    """Depth in metres at any point of a surveyed water polygon, or None if it has no survey."""
+    poly = shapes(layer)[key]
+    zone = poly.buffer(6)
+    pts, vals = [], []
+    contour = []
+    for line, d in bathy_lines():
+        if zone.intersects(line) and zone.contains(s.Point(line.geoms[0].coords[0])):
+            c = s.get_coordinates(s.segmentize(line, 5))
+            pts.append(c); vals.append(np.full(len(c), d)); contour.append(c)
+    if not pts or max(v[0] for v in vals) <= 0: return None
+    edge = s.get_coordinates(s.segmentize(poly.boundary, 5))
+    pts.append(edge); vals.append(np.zeros(len(edge)))
+    pts, vals = np.vstack(pts), np.concatenate(vals)
+    lin = LinearNDInterpolator(pts, vals)
+    tree_ = cKDTree(np.vstack(contour))
+    def model(x, y):
+        # Only trust the survey near its contours; NaN elsewhere (the default profile applies).
+        v = lin(x, y)
+        far = tree_.query(np.column_stack((x, y)))[0] > 150
+        return np.where(far, np.nan, v)
+    return model
 
 
 def near(layer, bounds):
@@ -110,9 +160,20 @@ def carve(h, transform):
 
     levels = pond_levels()
     ponds = near(117, bounds)
+    for key, p in ponds:
+        if key in LAKE_DEPTHS:
+            # A bowl: depth grows with distance from the shore up to the surveyed maximum.
+            mask = rasterize([(p, 1)], out_shape=shape, transform=t) == 1
+            if not mask.any(): continue
+            if key in levels:
+                np.minimum(flat, np.where(mask, levels[key], np.inf).astype("float32"), out=flat)
+            radius = min(300.0, s.maximum_inscribed_circle(p, 1).length)
+            dist = distance_transform_edt(mask)
+            np.maximum(depth, np.where(mask, .3 + (LAKE_DEPTHS[key] - .3) * np.minimum(1, dist / radius), 0), out=depth)
     for size, deepest in (("lake", 3.0), ("pond", 1.5), ("puddle", .7)):
         group = []
         for key, p in ponds:
+            if key in LAKE_DEPTHS: continue
             kind = "lake" if p.area >= 50000 else "pond" if p.area >= 2000 else "puddle"
             if kind == size: group.append(p)
             if kind == size and key in levels:
@@ -121,6 +182,20 @@ def carve(h, transform):
         shore(group, deepest, .3, .16)
     shore([p for _, p in near(113, bounds)], 1.3, .3, .10)
     shore([p for _, p in near(115, bounds)], .5, .2, .08)
+    cols_ = np.arange(shape[1]) + .5
+    rows_ = np.arange(shape[0]) + .5
+    for layer in (117, 113, 115):
+        for key, p in near(layer, bounds):
+            model = bathy_model(layer, key)
+            if model is None: continue
+            mask = rasterize([(p, 1)], out_shape=shape, transform=t) == 1
+            if not mask.any(): continue
+            r, c = np.nonzero(mask)
+            x, y = t.c + t.a * cols_[c], t.f + t.e * rows_[r]
+            d = model(x, y)
+            depth[r, c] = np.where(np.isnan(d), depth[r, c], np.maximum(.3, d))
+            if layer == 117 and key in levels:
+                np.minimum(flat, np.where(mask, levels[key], np.inf).astype("float32"), out=flat)
     brooks = [p.buffer(BROOK_WIDTH / 2) for _, p in near(119, bounds)]
     brooks = [b for b in brooks if not b.is_empty]
     if brooks:

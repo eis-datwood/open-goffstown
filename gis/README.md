@@ -49,6 +49,8 @@ python gis/check_school.py
 ./tools/test-school.ps1
 ```
 
+Water depth: where NH DES surveyed contours exist (`all-bathymetry.json`, layer Bathymetry_Lakes/0) `water.py` interpolates them inside the water polygon, within 150 m of a contour; elsewhere it uses a shore-distance profile. `LAKE_DEPTHS` lists measured maxima for unsurveyed lakes.
+
 Water: `water.py` reads unclipped River, Stream, Pond, Brook (layer 119) and Bridge polygons from the town service (cached as `raw/all-layerN.json`, pond levels in `raw/water-levels.json`). `tiles.py` carves the beds into each heightmap and writes `depth.npy` (centimetres). `municipal.py` adds the depth back to find the lidar surface, writes `Water` meshes (no collision, translucent `M_Water`) and `Bridge` decks, and keeps pavement off bridges.
 
 Whole town: `python gis/town_cells.py` lists the cells that hold parcels or street centerlines. DEM coverage comes from four USGS 1 m tiles merged into `raw/terrain-town.tif` (x28y477, x28y478, x29y477, x29y478). Tiles whose heights fall outside 256 m either side of 100 m write `base.txt` (metres that heightmap value 32768 stands for); the scripts and the terrain importer honor it. `centerlines.py` adds layer 150 to older bakes, `python gis/tiles.py --meshes-only` regenerates meshes without re-baking, and `stitch.py N` skips the first N rows of tiles.csv. Road lines are painted by `municipal.py` from the Road and Centerline layers.
