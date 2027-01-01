@@ -22,6 +22,7 @@
 #include "Materials/MaterialExpressionWorldPosition.h"
 #include "Materials/MaterialExpressionComponentMask.h"
 #include "Materials/MaterialExpressionAdd.h"
+#include "Materials/MaterialExpressionConstant3Vector.h"
 #include "Materials/MaterialExpressionTextureSample.h"
 
 IMPLEMENT_MODULE(FDefaultModuleImpl, GoffstownTools)
@@ -247,6 +248,35 @@ static UMaterial* SchoolBrick(const FString& Folder, bool Verify)
     return SaveSurfaceAsset(Mat) ? Mat : nullptr;
 }
 
+// One translucent water material shared by every lake, pond, river and stream.
+static UMaterial* WaterMaterial(bool Verify)
+{
+    const TCHAR* Path=TEXT("/Game/OpenGoffstown/LocalGIS/M_Water");
+    if (FPackageName::DoesPackageExist(Path))
+        return LoadObject<UMaterial>(nullptr,TEXT("/Game/OpenGoffstown/LocalGIS/M_Water.M_Water"));
+    if (Verify) return nullptr;
+    auto* Mat=NewSurfaceAsset<UMaterial>(TEXT("M_Water"),true);
+    Mat->BlendMode=BLEND_Translucent;
+    Mat->TwoSided=true;
+    auto Node=[Mat]<class T>(int32 X,int32 Y) {
+        return CastChecked<T>(UMaterialEditingLibrary::CreateMaterialExpression(Mat,T::StaticClass(),X,Y));
+    };
+    auto* Tint=Node.operator()<UMaterialExpressionConstant3Vector>(-500,0);
+    Tint->Constant=FLinearColor(.012f,.05f,.055f);
+    auto* Rough=Node.operator()<UMaterialExpressionConstant>(-500,200);
+    Rough->R=.04f;
+    auto* Spec=Node.operator()<UMaterialExpressionConstant>(-500,320);
+    Spec->R=.7f;
+    auto* Alpha=Node.operator()<UMaterialExpressionConstant>(-500,440);
+    Alpha->R=.82f;
+    if (!UMaterialEditingLibrary::ConnectMaterialProperty(Tint,TEXT(""),MP_BaseColor) ||
+        !UMaterialEditingLibrary::ConnectMaterialProperty(Rough,TEXT(""),MP_Roughness) ||
+        !UMaterialEditingLibrary::ConnectMaterialProperty(Spec,TEXT(""),MP_Specular) ||
+        !UMaterialEditingLibrary::ConnectMaterialProperty(Alpha,TEXT(""),MP_Opacity)) return nullptr;
+    Mat->PostEditChange();
+    return SaveSurfaceAsset(Mat) ? Mat : nullptr;
+}
+
 // municipal.py writes little-endian batches with a label, count, collision flag
 // and flat-shaded triangles. Verify the same batches after reloading the map.
 static bool TownMeshes(UWorld* World,const FString& Folder,bool Verify)
@@ -274,14 +304,20 @@ static bool TownMeshes(UWorld* World,const FString& Folder,bool Verify)
         Total+=Count;
         const bool Masonry=Label==TEXT("Mountain View brick");
         if (Masonry && !Brick) Brick=SchoolBrick(Folder,Verify);
-        UMaterial* Surface=Masonry ? Brick : Material;
+        const bool Water=Label.StartsWith(TEXT("Water "));
+        UMaterial* Surface=Masonry ? Brick : Water ? WaterMaterial(Verify) : Material;
         if (!Surface) return false;
         if (Verify)
         {
             auto* Mesh=Existing.FindRef(Label);
             auto* Section=Mesh ? Mesh->GetProcMeshSection(0) : nullptr;
             if (!Section || Section->ProcIndexBuffer.Num()!=int32(Count*3) ||
-                Section->bEnableCollision!=bool(Collision) || Mesh->GetMaterial(0)!=Surface) return false;
+                Section->bEnableCollision!=bool(Collision) || Mesh->GetMaterial(0)!=Surface)
+            {
+                UE_LOG(LogTemp,Error,TEXT("Municipal mismatch at %s: section %d indices %d of %d collision %d of %d"),*Label,
+                    Section!=nullptr,Section ? Section->ProcIndexBuffer.Num() : 0,int32(Count*3),Section ? int32(Section->bEnableCollision) : -1,int32(Collision));
+                return false;
+            }
             Offset+=Count*40;
             continue;
         }
@@ -319,7 +355,7 @@ static bool TownMeshes(UWorld* World,const FString& Folder,bool Verify)
             Label.StartsWith(TEXT("Unpaved ")) || Label.StartsWith(TEXT("Parking ")) ||
             Label.StartsWith(TEXT("GravelParking ")) || Label.StartsWith(TEXT("Sidewalk ")) ||
             Label.StartsWith(TEXT("Walkway ")) || Label.StartsWith(TEXT("Island edge ")) ||
-            Label.StartsWith(TEXT("Stall paint ")) || Label.StartsWith(TEXT("Access paint ")))
+            Label.StartsWith(TEXT("Stall paint ")) || Label.StartsWith(TEXT("Access paint ")) || Water)
             Mesh->SetCastShadow(false);
         Actor->AddInstanceComponent(Mesh);
         Actor->SetRootComponent(Mesh);
