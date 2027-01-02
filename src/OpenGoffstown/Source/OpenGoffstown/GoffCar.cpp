@@ -578,6 +578,15 @@ void AGoffCar::UpdateChase(float Delta)
         return;
     }
 
+    // On a joined client the car arrives in uneven steps. Filtering the camera against those steps makes the
+    // car itself wobble on screen in third person, so hold the camera rigidly to the car there.
+    if (!HasAuthority())
+    {
+        ChaseCenter = Center;
+        FollowYaw = FRotator::NormalizeAxis(Yaw + FMath::FindDeltaAngleDegrees(Yaw,FollowYaw) * FMath::Exp(-6.0 * Delta));
+        return;
+    }
+
     // Quick planar tracking avoids pulling far behind at speed. Absorb short
     // suspension kicks but limit height error on sustained grades.
     FVector Lag = ((ChaseCenter - Center) * FMath::Exp(-14.0 * Delta)).GetClampedToMaxSize2D(85.0);
@@ -803,6 +812,8 @@ void AGoffCar::Exit(AWalker* Walker)
     const FRotator Facing(0,GetActorRotation().Yaw,0);
     Walker->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
     Walker->SetActorScale3D(FVector::OneVector);
+    // The walker was standing on the car's mesh: forget it as the ground, or its position stays relative to the car.
+    Walker->SetBase(static_cast<FMovementBaseInterfaceData*>(nullptr));
     Walker->SetActorLocationAndRotation(Spot,Facing,false,nullptr,ETeleportType::TeleportPhysics);
     Walker->HoldUse(.8f);
     Walker->SetActorEnableCollision(true);

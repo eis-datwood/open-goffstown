@@ -98,6 +98,7 @@ def generate():
     drives=list(merged("Driveway").values())+list(merged("Unpaved").values())
     obstacles=drives+list(buildings.values())+list(merged("Outbuilding").values())+list(merged("Parking").values())
     obstacles.extend(g.buffer(.8) for k in ("Sidewalk","Walkway") for g in merged(k).values())
+    obstacles.extend(g.buffer(1.5) for k in ("River","Stream","Pond","Brook") for g in merged(k).values())
     for x,y in cells[1:]:
         trees=root.parent/"src/OpenGoffstown/Content/OpenGoffstown/LocalGIS/Trees"/f"Tile_{x}_{y}.bin"
         xy=np.fromfile(trees,dtype="<f4").reshape(-1,6)[:,:2]/100

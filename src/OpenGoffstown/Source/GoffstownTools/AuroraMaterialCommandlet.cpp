@@ -459,6 +459,11 @@ static bool BuildCookList()
         const FString Name = FPaths::GetCleanFilename(Entry);
         List->Assets.Add(TSoftObjectPtr<UObject>(FSoftObjectPath(FString::Printf(TEXT("/Game/GV_FreeShrubsPack/Meshes/Shrubs/Wind/%s.%s"),Entry,*Name))));
     }
+    for (const TCHAR* Variant : {TEXT("Forest_01"),TEXT("Sapling_01"),TEXT("Sapling_02")})
+    {
+        const FString Mesh = FString::Printf(TEXT("/Game/EuropeanBeech/Geometry/SimpleWind/SM_EuropeanBeech_%s.SM_EuropeanBeech_%s"),Variant,Variant);
+        List->Assets.Add(TSoftObjectPtr<UObject>(FSoftObjectPath(Mesh)));
+    }
     List->MarkPackageDirty();
     FSavePackageArgs Args; Args.TopLevelFlags = RF_Public | RF_Standalone;
     const bool bSaved = UPackage::SavePackage(Package,List,*FPackageName::LongPackageNameToFilename(Path,TEXT(".uasset")),Args);
@@ -509,6 +514,7 @@ static FAutoConsoleCommand BuildGrassCommand(TEXT("Goff.BuildGrass"),
 
 int32 UAuroraMaterialCommandlet::Main(const FString& Params)
 {
+    if (FParse::Param(*Params,TEXT("CookListOnly"))) return BuildCookList() ? 0 : 1;
     if (FParse::Param(*Params,TEXT("ShieldOnly"))) return BuildPaintShield() ? 0 : 1;
     if (FParse::Param(*Params,TEXT("PaintOnly"))) return BuildPaintSplatter() ? 0 : 1;
     if (FParse::Param(*Params,TEXT("PolesOnly"))) return BuildPoleMaterials() ? 0 : 1;

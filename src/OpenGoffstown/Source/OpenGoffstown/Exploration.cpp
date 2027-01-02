@@ -18,6 +18,7 @@
 #include "Animation/AnimSingleNodeInstance.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SpotLightComponent.h"
+#include "Components/PointLightComponent.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMeshActor.h"
 #include "Net/UnrealNetwork.h"
@@ -410,6 +411,15 @@ AWalker::AWalker(const FObjectInitializer& Init)
     ViewRoot = CreateDefaultSubobject<USceneComponent>(TEXT("ViewRoot"));
     ViewRoot->SetupAttachment(Eyes);
     ViewRoot->SetRelativeLocation(FVector(58,26,-32));
+    ViewFill = CreateDefaultSubobject<UPointLightComponent>(TEXT("ViewFill"));
+    ViewFill->SetupAttachment(ViewRoot);
+    ViewFill->SetRelativeLocation(FVector(-6,-4,14));
+    ViewFill->SetIntensityUnits(ELightUnits::Candelas);
+    ViewFill->SetIntensity(1.5f); // about 100 lux on the model: 40 cd at 10 cm was thousands and blew it out
+    ViewFill->SetAttenuationRadius(90);
+    ViewFill->SetCastShadows(false);
+    ViewFill->SetLightingChannels(false,true,false);
+    ViewFill->SetVisibility(false);
     HandRoot = CreateDefaultSubobject<USceneComponent>(TEXT("HandRoot"));
     HandRoot->SetupAttachment(GetMesh(),TEXT("hand_r"));
 
@@ -616,6 +626,7 @@ void AWalker::RefreshHeld()
     if (EventTeam)
     {
         Beam->SetVisibility(false);
+        ViewFill->SetVisibility(false);
         return;
     }
     ItemParts(Id,Parts);
@@ -633,7 +644,11 @@ void AWalker::RefreshHeld()
         }
     for (UMaterialInstanceDynamic* Lens : Lenses)
         if (Lens) Lens->SetVectorParameterValue(TEXT("Color"),bTorch ? FLinearColor(1,.95,.6) : FLinearColor(.12,.12,.1));
-    Beam->SetVisibility(!EventTeam && bTorch && Id == TEXT("flashlight"));
+    const bool TorchOn = !EventTeam && !bSeated && bTorch && Id == TEXT("flashlight");
+    Beam->SetVisibility(TorchOn);
+    // The beam starts about 30 cm from the model in the owner's hand: keep it off that model.
+    for (auto& Part : ViewParts) if (Part) Part->SetLightingChannels(!TorchOn,TorchOn,false);
+    ViewFill->SetVisibility(TorchOn);
 }
 
 void AWalker::ApplyView()
@@ -656,6 +671,11 @@ void AWalker::ApplyView()
         Part->SetOnlyOwnerSee(true);
         Part->SetVisibility(!bSeated && !bThirdPerson);
     }
+    // The beam goes out while seated in a vehicle.
+    const bool bLit = !EventTeam && !bSeated && bTorch && Inventory && Inventory->GetHeldId() == TEXT("flashlight");
+    Beam->SetVisibility(bLit);
+    ViewFill->SetVisibility(bLit && !bThirdPerson);
+    for (auto& Part : ViewParts) if (Part) Part->SetLightingChannels(!bLit,bLit,false);
 }
 
 void AWalker::SetupPlayerInputComponent(UInputComponent* Input)
@@ -921,6 +941,7 @@ void AWalker::ClientResumeWalking_Implementation(FVector ExitLocation, FRotator 
     {
         DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
         SetActorScale3D(FVector::OneVector);
+        SetBase(static_cast<FMovementBaseInterfaceData*>(nullptr));
         SetActorLocationAndRotation(ExitLocation,Facing,false,nullptr,ETeleportType::TeleportPhysics);
         auto* Prediction = GetCharacterMovement()->GetPredictionData_Client_Character();
         Prediction->SavedMoves.Reset();
@@ -1217,6 +1238,13 @@ void AWalker::Tick(float Delta)
         ShieldGlow=nullptr;
     }
     if (bSeated && Cast<AGoffSportBike>(GetAttachParentActor()) && !IsHidden()) SetActorHiddenInGame(true);
+    // The seated flag can arrive before the outfit or the attachment, which hides a rider for good:
+    // look again twice a second while seated and hidden.
+    if (bSeated && IsHidden() && !Cast<AGoffSportBike>(GetAttachParentActor()))
+    {
+        const double Now = GetWorld()->GetTimeSeconds();
+        if (FMath::FloorToInt(Now*2) != FMath::FloorToInt((Now-Delta)*2)) RefreshSeatAppearance();
+    }
     if (bBikeCrash && bDowned)
     {
         const double Age=GetWorld()->GetTimeSeconds()-CrashTime;

@@ -83,6 +83,8 @@ DerivedDataCache/*
 /src/OpenGoffstown/Content/OpenGoffstown/LocalGIS/
 # Third-party marketplace packs are licensed to the project owner, not for redistribution in this repository.
 /src/OpenGoffstown/Content/DZ_Assets/
+/src/OpenGoffstown/Content/EuropeanBeech/
+/src/OpenGoffstown/Content/MSPresets/
 /dist/
 
 # Unreal projects and plugins nested under src

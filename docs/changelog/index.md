@@ -1,6 +1,18 @@
 # Open Goffstown changelog
 
+## January 2, 2027
+
+### Town-wide woodland and driving fixes (version 0.3.0)
+
+Mapped woods now have a mulch floor, dense roadside vegetation and sparser interior growth across the central map and all 122 streamed tiles. More than 1.5 million new trees, saplings and shrubs stream in groups. The new beeches stay steady in the wind, and shrubs still move. Launch with `-NoWoodland` to hide the extra plants while keeping the forest floor.
+
+The chase camera follows the car more closely on joined clients. Riders recover from missing outfit updates, and walking after exit no longer depends on the car's position. The flashlight switches off while seated.
+
 ## December 31, 2026
+
+### Water and bridges (version 0.3.0)
+
+Glen Lake, the Merrimack and Piscataquog rivers, streams, brooks and every mapped pond are now in the game, and the bridges missing from the lidar terrain are built again. Water comes from the town's GIS (543 ponds, 42 river and 19 stream areas, about 6,000 mapped brooks). The lidar already holds the water level, so each surface sits at the true level and the bed is cut below it: up to 3 m in the lake, 1.3 m in rivers, 0.5 m in streams and 25 cm in brooks, deeper away from the shore. Surfaces are flat, translucent and cheap: a few thousand triangles per tile. Each of the 153 mapped bridges gets a deck that meets the road at both ends, with parapets and a girder underneath. Roads, lines and paving no longer run over a bridge. Depths follow the state's surveyed contours where they exist: Glen Lake reaches about 15 m, as in real life, and Uncanoonuc Lake and the Piscataquog River follow their surveys. Unsurveyed water uses estimated depths. The flashlight no longer blows out the model in your hand. You can walk through the water for now; swimming and its animations are planned, as are boats and fishing.
 
 ### Whole-town map (version 0.2.0)
 

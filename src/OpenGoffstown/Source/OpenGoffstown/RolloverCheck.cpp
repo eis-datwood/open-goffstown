@@ -203,8 +203,23 @@ static FAutoConsoleCommandWithWorld RolloverCheck(TEXT("GoffTestRollover"),
                 Rise,Bounce,Roll,Stable ? TEXT("PASS") : TEXT("FAIL"));
         });
     });
-    for (float Time : {2.f,3.f,5.f,6.f,7.5f,8.5f,12.f,13.f,14.5f})
+    // Timers run after physics but before UpdateCameraManager. Read the final
+    // camera and the chassis from the same frame, including during recovery.
+    auto AfterCamera = [=](float Time, auto Check)
+    {
         After(Time,[=]{
+            auto Handle = MakeShared<FDelegateHandle>();
+            *Handle = FWorldDelegates::OnWorldPostActorTick.AddWeakLambda(Car,
+                [=](UWorld* TickedWorld,ELevelTick,float)
+                {
+                    if (TickedWorld != World) return;
+                    FWorldDelegates::OnWorldPostActorTick.Remove(*Handle);
+                    if (IsValid(PC) && PC->PlayerCameraManager) Check();
+                });
+        });
+    };
+    for (float Time : {2.f,3.f,5.f,6.f,7.5f,8.5f,12.f,13.f,14.5f})
+        AfterCamera(Time,[=]{
             const FVector Eye = Car->GetActorTransform().InverseTransformPosition(PC->PlayerCameraManager->GetCameraLocation());
             const bool Inverted = Time==3 || Time==8.5f;
             const bool Outside = Inverted || Time==6 || Time==13;

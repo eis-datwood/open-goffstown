@@ -1,12 +1,19 @@
 # Builds and cooks the client and the dedicated server into dist/client and dist/server.
-# Usage: powershell -File tools\package.ps1 [-Only client|server]
-param([string]$Only = 'client')
+# Usage: powershell -File tools\package.ps1 [-Only client|server] [-Fast]
+# -Fast cooks incrementally and skips compression. For testing only: never release a -Fast build.
+param([string]$Only = 'client', [switch]$Fast)
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path $PSScriptRoot -Parent
 $Uat = 'C:\UnrealEngine\UE_5.8\Engine\Build\BatchFiles\RunUAT.bat'
 $Project = Join-Path $Root 'src\OpenGoffstown\OpenGoffstown.uproject'
 if (Get-Process UnrealEditor -ErrorAction SilentlyContinue) { throw 'Close the editor first.' }
 $Common = @("-project=$Project",'-noP4','-platform=Win64','-build','-cook','-stage','-pak','-iostore','-compressed','-archive','-utf8output','-unattended')
+if ($Fast) {
+    $Common = $Common | Where-Object { $_ -ne '-compressed' }
+    $Common += '-iterate'
+    Write-Host 'FAST BUILD: incremental cook, uncompressed. Not for release.'
+}
+$Started = Get-Date
 # Streaming levels are resolved by name and have no hard reference from the pilot.
 $Cells = Get-Content (Join-Path $Root 'gis/tiles.csv')
 $Maps = @('/Game/OpenGoffstown/LocalGIS/AleneTown')
@@ -33,6 +40,13 @@ $Pak = [IO.Path]::ChangeExtension($Utoc, '.pak')
 $Tables = (& 'C:\UnrealEngine\UE_5.8\Engine\Binaries\Win64\UnrealPak.exe' $Pak -List 2>&1 | ForEach-Object { "$_" }) -join "`n"
 if ($Tables -notmatch 'Atlas/tiles.csv') { throw 'Missing local map manifest' }
 $MapFiles = @('M_SchoolBrick.uasset','T_SchoolBrick.uasset')
+foreach ($Cell in @('0,0') + $Cells) {
+    $Id = $Cell.Replace(',', '_')
+    if ($Tables -notmatch [regex]::Escape("Trees/Woodland_$Id.bin")) { throw "Missing woodland placements for $Cell" }
+    $MapFiles += "ForestMask_$Id.uasset"
+}
+$MapFiles += 'T_Mulch_BaseColor.uasset'
+$MapFiles += 'SM_EuropeanBeech_Forest_01.uasset','SM_EuropeanBeech_Sapling_01.uasset','SM_EuropeanBeech_Sapling_02.uasset'
 foreach ($Cell in $Cells) {
     $Id = $Cell.Replace(',', '_')
     foreach ($Kind in 'Atlas','Trees') {
@@ -58,5 +72,9 @@ $Missing = @($Missing | Where-Object { $_ }) + @(
 )
 if ($Missing.Count) { throw "Package is missing: $($Missing -join ', ')" }
 Write-Host 'Package check passed.'
+$Mode = if ($Fast) { 'fast (incremental, uncompressed)' } else { 'full cook, compressed' }
+$Minutes = [int]((Get-Date) - $Started).TotalMinutes
+New-Item -ItemType Directory -Force (Join-Path $Root 'Local') | Out-Null
+Add-Content (Join-Path $Root 'Local\package-times.log') "$(Get-Date -Format 'yyyy-MM-dd HH:mm') $Mode : $Minutes min"
 # This engine install cannot build dedicated-server targets, so the server is the same build run headless (see launcher --server).
 Write-Host 'Packaged to dist\. Next: python tools\goff_release.py'

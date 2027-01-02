@@ -8,9 +8,12 @@ import numpy as np
 from PIL import Image
 import shapely as s
 from shapely.geometry import shape
-from shapely.affinity import translate
+from shapely.affinity import translate, affine_transform
 from functools import lru_cache
 import town
+import water as gis_water
+from scipy.ndimage import minimum_filter
+import rasterio
 from rasterio.features import rasterize
 from rasterio.transform import from_origin
 
@@ -20,6 +23,9 @@ assert data["units"] == "cm" and data["axes"] == ["east","south"]
 layers = {k:{int(i):shape(g) for i,g in v.items()} for k,v in data["layers"].items()}
 h = (np.asarray(Image.open(folder/"AleneLane.png"),dtype=float)-32768)*100/128 + (town.elevation_base(folder)-100)*100
 rng = np.random.default_rng(3045)
+# Carved water beds: adding the stored depth back gives the lidar water surface.
+depth_file = folder/"depth.npy"
+water_grid = minimum_filter(h+np.load(depth_file).astype(float),size=5) if depth_file.exists() else h
 # Street addresses by town building id. Unlisted buildings keep "Building <id>".
 addresses = {int(r["building_id"]):r["address"]
              for r in csv.DictReader((Path(__file__).parent/"addresses.csv").open(encoding="utf-8"))}
@@ -223,10 +229,178 @@ def woodland(file,blocked):
             batch(file,f"{label} {start}",np.concatenate(tris),np.concatenate(colors),False)
 
 
-def road_paint(file,roads,centers):
+def oriented(a,b,c,out):
+    # Order a triangle so the importer's normal, cross(c-a,b-a), points along out.
+    n = np.cross(c-a,b-a)
+    return (a,c,b) if n@out<0 else (a,b,c)
+
+
+def wall(u,v,inward,zs,thick,xyz,colors,color):
+    # A parapet along a bridge edge: deck level zs at u and v, 90 cm tall, 110 cm of girder below.
+    u2,v2 = u+inward*thick,v+inward*thick
+    P = lambda p,z:np.array([p[0],p[1],z],dtype=float)
+    out = np.array([-inward[0],-inward[1],0.])
+    quads = [((P(u,zs[0]-110),P(v,zs[1]-110),P(v,zs[1]+90),P(u,zs[0]+90)),out),
+             ((P(u2,zs[0]),P(v2,zs[1]),P(v2,zs[1]+90),P(u2,zs[0]+90)),-out),
+             ((P(u,zs[0]+90),P(v,zs[1]+90),P(v2,zs[1]+90),P(u2,zs[0]+90)),np.array([0,0,1.]))]
+    for (A,B,C,D),o in quads:
+        for tri in ((A,B,C),(A,C,D)):
+            xyz.append(oriented(*tri,o)); colors.append(color)
+
+
+def box3(c,half,z0,z1,xyz,colors,color):
+    # An upright box centred on c (cm): half-width half, from z0 to z1.
+    x,y = c
+    P = lambda i,j,z:np.array([x+i*half,y+j*half,z],dtype=float)
+    faces = [((P(-1,-1,z0),P(1,-1,z0),P(1,-1,z1),P(-1,-1,z1)),(0,-1,0)),
+             ((P(1,-1,z0),P(1,1,z0),P(1,1,z1),P(1,-1,z1)),(1,0,0)),
+             ((P(1,1,z0),P(-1,1,z0),P(-1,1,z1),P(1,1,z1)),(0,1,0)),
+             ((P(-1,1,z0),P(-1,-1,z0),P(-1,-1,z1),P(-1,1,z1)),(-1,0,0)),
+             ((P(-1,-1,z1),P(1,-1,z1),P(1,1,z1),P(-1,1,z1)),(0,0,1))]
+    for (A,B,C,D),o in faces:
+        for tri in ((A,B,C),(A,C,D)):
+            xyz.append(oriented(*tri,np.array(o,dtype=float))); colors.append(color)
+
+
+def slab(poly,zline,lift,color,xyz,colors):
+    # A raised sidewalk: top and a riser down every edge, following the deck height line.
+    for piece in s.get_parts(poly):
+        if piece.geom_type!="Polygon" or piece.area<2000: continue
+        for tri in triangulate(piece):
+            xyz.append(oriented(*[np.array([*p,zline(p)+lift]) for p in tri],np.array([0,0,1.]))); colors.append(color)
+        for ring in [piece.exterior,*piece.interiors]:
+            pts = np.array(ring.coords)
+            for u,v in zip(pts,pts[1:]):
+                d = v-u; n = np.linalg.norm(d)
+                if n<20: continue
+                left = np.array([-d[1],d[0]])/n
+                mid = (u+v)/2
+                out = -left if piece.contains(s.Point(*(mid+left*3))) else left
+                A,B = np.array([*u,zline(u)]),np.array([*v,zline(v)])
+                Q = (A,B,B+[0,0,lift],A+[0,0,lift])
+                for tri in ((Q[0],Q[1],Q[2]),(Q[0],Q[2],Q[3])):
+                    xyz.append(oriented(*tri,np.array([*out,0.]))); colors.append(color)
+
+
+def water_surface(file,layers):
+    """Flat lake and pond surfaces and sloping river and stream ribbons, a few triangles each."""
+    box = s.box(-50400,-50400,50400,50400)
+    levels = gis_water.pond_levels()
+    taken = s.Polygon()
+    made = 0
+    for kind,lift in (("Pond",-3),("River",-3),("Stream",-3),("Brook",-8)):
+        for key,poly in layers.get(kind,{}).items():
+            if kind=="Brook": poly = poly.buffer(gis_water.BROOK_WIDTH*50,quad_segs=2)
+            poly = poly.intersection(box).difference(taken)
+            taken = taken.union(poly)
+            for n,part in enumerate(s.get_parts(poly)):
+                if part.geom_type!="Polygon" or part.area<20000: continue
+                tris = triangulate(s.segmentize(part,2000))
+                a,b,c = tris.transpose(1,0,2)
+                u,v = b-a,c-a
+                tris = tris[u[:,0]*v[:,1]-u[:,1]*v[:,0]<0]
+                if not len(tris): continue
+                if kind=="Pond" and key in levels: z = np.full(tris.shape[:2],(levels[key]-100)*100+lift)
+                else: z = height(tris,water_grid)+lift
+                batch(file,f"Water {kind[0]}{int(key)}-{n}",np.concatenate((tris,z[...,None]),axis=-1),(10,48,58),False)
+                made += 1
+    print("Water surfaces",made)
+
+
+def bridges(file,origin):
+    """Bridge decks: the lidar bare earth has no bridge, so build one between the road ends."""
+    east,north = origin
+    box = s.box(-50400,-50400,50400,50400)
+    to_local = [100,0,0,-100,-east*100,north*100]
+    found = []
+    with rasterio.open(town.raw/"terrain-town.tif") as dem:
+        def ground(p):
+            # Metres, sampled from the untouched lidar at a local point in centimetres.
+            value = next(dem.sample([(east+p[0]/100,north-p[1]/100)],masked=True))[0]
+            return None if np.ma.is_masked(value) else float(value)
+        for key,g in gis_water.shapes(135).items():
+            local = affine_transform(g,to_local)
+            if not local.intersects(box): continue
+            for n,part in enumerate(s.get_parts(local)):
+                if part.geom_type!="Polygon" or part.area<30*10000: continue
+                rect = np.array(part.minimum_rotated_rectangle.exterior.coords)[:4]
+                sides = np.diff(np.vstack((rect,rect[:1])),axis=0)
+                axis = sides[np.linalg.norm(sides,axis=1).argmax()]
+                length = np.linalg.norm(axis); axis = axis/length
+                side = np.array([-axis[1],axis[0]])
+                center = rect.mean(0)
+                span = max((rect-center)@axis)
+                ends = []
+                for sign in (-1,1):
+                    samples = [ground(center+axis*sign*(span+300)+side*o) for o in (-200,-100,0,100,200)]
+                    samples = [v for v in samples if v is not None]
+                    ends.append(np.median(samples) if samples else None)
+                if None in ends: continue
+                z0,z1 = [(e-100)*100+6 for e in ends]
+                found.append((key,n,part,center,axis,span,z0,z1))
+    deck = s.Polygon()
+    for key,n,part,center,axis,span,z0,z1 in found:
+        clipped = part.intersection(box)
+        if clipped.is_empty: continue
+        deck = deck.union(part)
+        zline = lambda xy:z0+(z1-z0)*np.clip(((np.asarray(xy)-center)@axis+span)/(2*span),0,1)
+        xyz,colors = [],[]
+        for piece in s.get_parts(clipped):
+            if piece.geom_type!="Polygon": continue
+            for tri in triangulate(piece):
+                top = [np.array([*p,zline(p)]) for p in tri]
+                xyz.append(oriented(*top,np.array([0,0,1.]))); colors.append((9,10,11))
+                under = [np.array([*p,zline(p)-110]) for p in tri]
+                xyz.append(oriented(*under,np.array([0,0,-1.]))); colors.append((80,78,72))
+            ring = np.array(piece.exterior.coords)
+            ccw = s.LinearRing(ring).is_ccw
+            for u,v in zip(ring,ring[1:]):
+                d = v-u
+                if np.linalg.norm(d)<50 or abs(d@axis)/np.linalg.norm(d)<.8: continue
+                if max(abs(u).max(),abs(v).max())>=50399 and (abs(u)>=50399).any() and (abs(v)>=50399).any(): continue
+                inward = np.array([-d[1],d[0]])/np.linalg.norm(d)
+                if not ccw: inward = -inward
+                zs = (zline(u),zline(v))
+                wall(u,v,inward,zs,30,xyz,colors,(110,106,96))
+        # Sidewalks along both edges and globe lamps on a wide, long deck like Main Street's.
+        width = part.area/max(1,2*span)
+        if width>=700 and span>=700:
+            # Only a strip inside each long edge: never across the ends, where the road meets the deck.
+            strips = []
+            for piece in s.get_parts(clipped):
+                if piece.geom_type!="Polygon": continue
+                pts = np.array(piece.exterior.coords)
+                for u,v in zip(pts,pts[1:]):
+                    d = v-u; L = np.linalg.norm(d)
+                    if L<500 or abs(d@axis)/L<.8: continue
+                    a,b2 = u+d/L*60,v-d/L*60
+                    strips.append(s.LineString([a,b2]).buffer(170,cap_style="flat").intersection(piece))
+            walk = s.union_all(strips) if strips else s.Polygon()
+            slab(walk,zline,15,(150,146,138),xyz,colors)
+            for piece in s.get_parts(clipped):
+                if piece.geom_type!="Polygon": continue
+                ring = s.LinearRing(np.array(piece.exterior.coords)); ccw = ring.is_ccw
+                pts = np.array(piece.exterior.coords)
+                for u,v in zip(pts,pts[1:]):
+                    d = v-u; L = np.linalg.norm(d)
+                    if L<1500 or abs(d@axis)/L<.8: continue
+                    inward = np.array([-d[1],d[0]])/L
+                    if not ccw: inward = -inward
+                    for t in np.arange(300,L-200,2500):
+                        c = u+d/L*t+inward*45
+                        z = zline(c)+15
+                        box3(c,8,z,z+320,xyz,colors,(140,135,120))
+                        box3(c,17,z+320,z+370,xyz,colors,(238,228,190))
+        if xyz: batch(file,f"Bridge {int(key)}-{n}",np.array(xyz),np.array(colors),True)
+    print("Bridge decks",len(found))
+    return deck
+
+
+def road_paint(file,roads,centers,skip=None):
     # Double yellow centre line and white edge lines, only where the road is wide enough for two lanes.
     if not roads: return
     road = s.union_all(list(roads.values()))
+    if skip is not None and not skip.is_empty: road = road.difference(skip)
     box = s.box(-50400,-50400,50400,50400)
     wide = road.buffer(-270)
     if wide.is_empty: return
@@ -240,6 +414,7 @@ def road_paint(file,roads,centers):
 
 
 with (folder/"municipal.bin").open("wb") as file:
+    deck = bridges(file,data["origin_26919"])
     hard = s.Polygon()
     for name,color in [("Road",(9,10,11)),("Driveway",(15,16,17)),("Parking",(14,16,18)),
                        ("GravelParking",(66,56,43)),("Unpaved",(65,47,30)),
@@ -249,14 +424,15 @@ with (folder/"municipal.bin").open("wb") as file:
         if name in ("Sidewalk","Walkway"):
             surface = surface.buffer(75 if name=="Sidewalk" else 55,quad_segs=3).intersection(
                 s.box(-50400,-50400,50400,50400)).difference(s.union_all(list(layers["Building"].values())))
-        surface = surface.difference(hard)
+        surface = surface.difference(hard).difference(deck)
         pavement(file,name,surface,color)
         hard = hard.union(surface)
         if name=="Parking" and 231 in layers[name]:
             from school_parking import markings
             for label,paint,color in markings(data["origin_26919"],surface.intersection(layers[name][231])):
                 pavement(file,label,paint,color,True)
-    road_paint(file,layers.get("Road",{}),layers.get("Centerline",{}))
+    road_paint(file,layers.get("Road",{}),layers.get("Centerline",{}),deck)
+    water_surface(file,layers)
     bands = [(hard.buffer(r),r/100) for r in (250,200,150,100,50,0)]
     edge = rasterize(bands,out_shape=(2017,2017),fill=6,dtype="float32",
                      transform=from_origin(-50425,50425,50,50))[::-1]

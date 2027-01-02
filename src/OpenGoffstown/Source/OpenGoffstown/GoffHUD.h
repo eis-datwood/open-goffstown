@@ -17,6 +17,7 @@ public:
     TArray<TPair<double,FString>> Messages;
 #if WITH_EDITOR
     void CheckTravel(int32 Step=0);
+    void TestGoTo(const FString& Where) { ServerChat(TEXT("/tp ")+Where); }   // performance checks
     void CheckSupplies();
 #endif
     TOptional<FVector> TravelSource;

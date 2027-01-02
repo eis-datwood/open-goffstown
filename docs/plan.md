@@ -1,5 +1,15 @@
 # Open Goffstown • Project plan
 
+## Town woodland and forest floor
+
+Beech wind deformation is disabled to keep tree height stable. For a Development build regression check, use `-WoodlandCheck` with the reference view below and repeat with `-CheckBeechWind` added to restore the original wind. Compare the eight WoodsStill and WoodsWind captures in Saved/Screenshots for canopy movement against the utility pole.
+
+The central Alene Lane map and all cells in gis/tiles.csv use the municipal Vegetation polygons. New beech trees, saplings and Greenleaf shrubs are deterministic estimates. Density drops beyond 30 m from mapped roads. A feathered mask blends tiled forest mulch over the existing turf. The reference view is in tile 1,0 at X=57883 Y=-12422 Z=4067 yaw=-33.
+
+After processing terrain and trees, set PYTHONPATH to Local/gislibs and run `python gis/woodland.py --all` or pass one cell such as `1,0`. After terrain imports or rebuilding the central grass material, run UnrealEditor-Cmd with the project and `-run=AleneTerrain -ForestFloors -NullRHI -unattended -nop4`, then repeat with `-Verify`. This updates ground materials and masks without rebuilding landscape geometry. Refresh mesh references with `-run=AuroraMaterial -CookListOnly` after changing the selection. Use `tools/package.ps1 -Fast` for local tests. Packaging checks the placement tables and mask assets.
+
+Compare the approach from Range Road with and without `-NoWoodland`, which disables extra plants only. Measure streaming hitches on the same drive, check entrances and sight lines, and inspect the 120 m shrub and 200 m sapling cutoffs on Low. Extra plants have no collision. Existing tree collision stays unchanged.
+
 ## 1 Tibbetts Hill Rd
 
 A modeled house (`blender/houses/1-tibbetts-hill-rd`, read its README) placed from `Colonials.inc` as a streamed-tile house. Its corner site is built in game code by `PlaceSite` in `ColonialHouse.cpp` from `SiteProps.inc` (wall chunks, hedge, fence panels, hydrant, bollard, stop sign, boulders, a draped mulch strip), with trees from `SiteTrees.inc`. The carport paving is a ground-draped mesh from the `paving=` feature. Third-party scans live in the git-ignored `Content/Utility` and are imported with `blender/scripts/import_*.py`. Check in play: the wall, hedge and fence follow the slope, the mulch edge fades into the lawn, the paving meets the driveway without a step, the boulders sit where `/pos` put them, and `/pos` copies the position to the clipboard.
@@ -165,6 +175,7 @@ Graphics and control preferences share %LOCALAPPDATA%/OpenGoffstown/Preferences/
 - [x] Extend the local AleneTown preview to Mountain View Middle School. Six streamed neighbors share the pilot grid. See gis/README.md for the manifest and the route check.
 - [ ] Profile asynchronous crossings on low settings and a joined client. Compare landscape LOD seams and frame times before scaling beyond the school. Owner confirmed clearance for the packaged game on 2026-12-30.
 - [x] Whole-town tiles (123 cells from `gis/town_cells.py`), painted road lines and town-wide mailboxes (see the 2026-12-31 changelog). Pilot AleneTown still has no road lines.
+- [ ] Water gameplay. Swimming movement and swim, tread and float animations for the character rigs (Blender), a water volume query from the `Water` meshes, wake and splash effects, boats that float at the surface level and fishing (fish by body of water, depth from `depth.npy`). Water is data-driven from `gis/water.py`.
 - [ ] Prepare the pipeline for more tiles. Parameterize tile size, origin and output folder in the GIS scripts. Add a tile manifest, one folder per tile and a World Partition map. Replace the hand-traced roads with a repeatable source, and make house builders read data keyed by address.
 - [ ] Save a World Partition map as `/Game/OpenGoffstown/Maps/Goffstown`. Set the game, editor and server defaults to it. Enable One File Per Actor and add a safe Player Start.
 - [ ] Connect the existing walker and game mode to Explore locally and Join server menu choices.

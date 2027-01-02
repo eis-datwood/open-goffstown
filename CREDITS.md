@@ -14,7 +14,8 @@ repository (it is git-ignored). It is included in packaged game builds under eac
 | Free Shrubs Pack (Ultra Realistic Wind) | Fab, by Greenleaf Vision | Fab Standard License | Ship only inside the built game, never as loose files |
 | temperate Vegetation: optimized Grass Library | Fab (Project Nature) | Fab Standard License | Ship only inside the built game, never as loose files |
 | DZ Sample Trees | Fab | Fab Standard License | Ship only inside the built game, never as loose files |
-| Forest Mulch (mulch bed texture) | Fab, Quixel Megascans | Fab Standard License | Ship only inside the built game, never as loose files |
+| European Beech and supporting MSPresets | Quixel Megascans via Fab | Fab Standard License | Ship only inside the built game, never as loose files |
+| Forest Mulch (mulch beds and woodland floor) | Fab, Quixel Megascans | Fab Standard License | Ship only inside the built game, never as loose files |
 | Japanese Mossy Stone Wall by Quixel Megascans (stone wall at 1 Tibbetts Hill Rd) | Fab | Fab Standard License | Ship only inside the built game, never as loose files; kept in the git-ignored Content/Utility/ |
 | Boxwood by Quixel Megascans (clipped hedge at 1 Tibbetts Hill Rd) | Fab | Fab Standard License | Ship only inside the built game, never as loose files; kept in the git-ignored Content/Utility/ |
 | Mulch (red) by Quixel Megascans (mulch bed at 1 Tibbetts Hill Rd) | Fab | Fab Standard License | Ship only inside the built game, never as loose files; kept in the git-ignored Content/Utility/ |
@@ -29,3 +30,7 @@ The leaf blower uses the project?s private model, prepared for the game with a s
 The silver Q5 body and wheel are original project meshes. Dimensions come from the [2019 US Audi Q5 brochure](https://www.auto-brochures.com/makes/Audi/Q5/Audi_US%20Q5_2019.pdf#page=10). Audi and the four rings are trademarks of Audi AG. The vehicle uses the SportsCar skeleton, animation and physics assets from Epic Games' Unreal Engine Vehicle template.
 
 - Peels skin texture: photographic detail from the Quixel Megascans "Banana" scan (Fab, Standard License), baked into the Peels character textures. The source files stay in the git-ignored assets-private/ folder; only the baked result ships in the game.
+
+## Lake depths
+
+Glen Lake, Uncanoonuc Lake and Piscataquog River depths come from the lake bathymetry contours published by the New Hampshire Department of Environmental Services and NH Fish and Game through NH GRANIT. They are a rough estimate of depth and are not for navigation.
