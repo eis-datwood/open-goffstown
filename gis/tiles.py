@@ -64,7 +64,11 @@ def bake(x, y):
 def meshes(key):
     folder = town.out.parent/key
     ground, local = folder/"TownGround.bgra", folder/"town-local.json"
-    if ground.exists() and ground.stat().st_mtime > local.stat().st_mtime: return True
+    # Up to date only if the meshes are newer than the bake, the height data and the scripts that make them.
+    inputs = [local,town.root/"municipal.py",town.root/"water.py",folder/"depth.npy"]
+    built = folder/"municipal.bin"
+    if ground.exists() and built.exists() and all(built.stat().st_mtime > f.stat().st_mtime for f in inputs if f.exists()) \
+            and ground.stat().st_mtime > local.stat().st_mtime: return True
     for script in ("municipal.py","ground.py"):
         if subprocess.run([sys.executable,town.root/script,"--town","--tile",key]).returncode:
             print("MESH FAILED",key,flush=True)

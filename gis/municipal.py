@@ -248,6 +248,40 @@ def wall(u,v,inward,zs,thick,xyz,colors,color):
             xyz.append(oriented(*tri,o)); colors.append(color)
 
 
+def box3(c,half,z0,z1,xyz,colors,color):
+    # An upright box centred on c (cm): half-width half, from z0 to z1.
+    x,y = c
+    P = lambda i,j,z:np.array([x+i*half,y+j*half,z],dtype=float)
+    faces = [((P(-1,-1,z0),P(1,-1,z0),P(1,-1,z1),P(-1,-1,z1)),(0,-1,0)),
+             ((P(1,-1,z0),P(1,1,z0),P(1,1,z1),P(1,-1,z1)),(1,0,0)),
+             ((P(1,1,z0),P(-1,1,z0),P(-1,1,z1),P(1,1,z1)),(0,1,0)),
+             ((P(-1,1,z0),P(-1,-1,z0),P(-1,-1,z1),P(-1,1,z1)),(-1,0,0)),
+             ((P(-1,-1,z1),P(1,-1,z1),P(1,1,z1),P(-1,1,z1)),(0,0,1))]
+    for (A,B,C,D),o in faces:
+        for tri in ((A,B,C),(A,C,D)):
+            xyz.append(oriented(*tri,np.array(o,dtype=float))); colors.append(color)
+
+
+def slab(poly,zline,lift,color,xyz,colors):
+    # A raised sidewalk: top and a riser down every edge, following the deck height line.
+    for piece in s.get_parts(poly):
+        if piece.geom_type!="Polygon" or piece.area<2000: continue
+        for tri in triangulate(piece):
+            xyz.append(oriented(*[np.array([*p,zline(p)+lift]) for p in tri],np.array([0,0,1.]))); colors.append(color)
+        for ring in [piece.exterior,*piece.interiors]:
+            pts = np.array(ring.coords)
+            for u,v in zip(pts,pts[1:]):
+                d = v-u; n = np.linalg.norm(d)
+                if n<20: continue
+                left = np.array([-d[1],d[0]])/n
+                mid = (u+v)/2
+                out = -left if piece.contains(s.Point(*(mid+left*3))) else left
+                A,B = np.array([*u,zline(u)]),np.array([*v,zline(v)])
+                Q = (A,B,B+[0,0,lift],A+[0,0,lift])
+                for tri in ((Q[0],Q[1],Q[2]),(Q[0],Q[2],Q[3])):
+                    xyz.append(oriented(*tri,np.array([*out,0.]))); colors.append(color)
+
+
 def water_surface(file,layers):
     """Flat lake and pond surfaces and sloping river and stream ribbons, a few triangles each."""
     box = s.box(-50400,-50400,50400,50400)
@@ -328,6 +362,35 @@ def bridges(file,origin):
                 if not ccw: inward = -inward
                 zs = (zline(u),zline(v))
                 wall(u,v,inward,zs,30,xyz,colors,(110,106,96))
+        # Sidewalks along both edges and globe lamps on a wide, long deck like Main Street's.
+        width = part.area/max(1,2*span)
+        if width>=700 and span>=700:
+            # Only a strip inside each long edge: never across the ends, where the road meets the deck.
+            strips = []
+            for piece in s.get_parts(clipped):
+                if piece.geom_type!="Polygon": continue
+                pts = np.array(piece.exterior.coords)
+                for u,v in zip(pts,pts[1:]):
+                    d = v-u; L = np.linalg.norm(d)
+                    if L<500 or abs(d@axis)/L<.8: continue
+                    a,b2 = u+d/L*60,v-d/L*60
+                    strips.append(s.LineString([a,b2]).buffer(170,cap_style="flat").intersection(piece))
+            walk = s.union_all(strips) if strips else s.Polygon()
+            slab(walk,zline,15,(150,146,138),xyz,colors)
+            for piece in s.get_parts(clipped):
+                if piece.geom_type!="Polygon": continue
+                ring = s.LinearRing(np.array(piece.exterior.coords)); ccw = ring.is_ccw
+                pts = np.array(piece.exterior.coords)
+                for u,v in zip(pts,pts[1:]):
+                    d = v-u; L = np.linalg.norm(d)
+                    if L<1500 or abs(d@axis)/L<.8: continue
+                    inward = np.array([-d[1],d[0]])/L
+                    if not ccw: inward = -inward
+                    for t in np.arange(300,L-200,2500):
+                        c = u+d/L*t+inward*45
+                        z = zline(c)+15
+                        box3(c,8,z,z+320,xyz,colors,(140,135,120))
+                        box3(c,17,z+320,z+370,xyz,colors,(238,228,190))
         if xyz: batch(file,f"Bridge {int(key)}-{n}",np.array(xyz),np.array(colors),True)
     print("Bridge decks",len(found))
     return deck

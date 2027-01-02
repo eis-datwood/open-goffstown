@@ -24,6 +24,8 @@
 #include "Materials/MaterialExpressionAdd.h"
 #include "Materials/MaterialExpressionConstant3Vector.h"
 #include "Materials/MaterialExpressionTextureSample.h"
+#include "Materials/MaterialExpressionLinearInterpolate.h"
+#include "Materials/MaterialExpressionSubstrate.h"
 
 IMPLEMENT_MODULE(FDefaultModuleImpl, GoffstownTools)
 
@@ -34,13 +36,14 @@ static T* NewSurfaceAsset(const TCHAR* Name, bool Town=false)
     return NewObject<T>(CreatePackage(*Path),Name,RF_Public|RF_Standalone|RF_Transactional);
 }
 
-static bool SaveSurfaceAsset(UObject* Asset)
+static bool SaveSurfaceAsset(UObject* Asset,bool Refresh=false)
 {
     auto* Package = Asset->GetOutermost();
     FString File = FPackageName::LongPackageNameToFilename(Package->GetName(),TEXT(".uasset"));
     FSavePackageArgs Args;
     Args.TopLevelFlags = RF_Public | RF_Standalone;
-    return !FPaths::FileExists(File) && UPackage::SavePackage(Package,Asset,*File,Args);
+    if (Refresh) Package->FullyLoad();
+    return (Refresh || !FPaths::FileExists(File)) && UPackage::SavePackage(Package,Asset,*File,Args);
 }
 
 static bool MakeGround(ALandscape* Land, const FString& Folder, bool Town, const FString& Suffix, FIntPoint Tile)
@@ -369,8 +372,103 @@ static bool TownMeshes(UWorld* World,const FString& Folder,bool Verify)
     return (Batches>0 || Bytes.Num()==0) && (!Verify || Existing.Num()==Batches);
 }
 
+// Update just the ground materials. Keep the landscape, water geometry and existing turf graph.
+static bool ForestFloors(bool Verify)
+{
+    const FString Root=FPaths::ProjectDir()/TEXT("../../gis");
+    const FString Assets=TEXT("/Game/OpenGoffstown/LocalGIS/");
+    TArray<FString> Cells;
+    if (!FFileHelper::LoadFileToStringArray(Cells,*(Root/TEXT("tiles.csv")))) return false;
+    Cells.Add(TEXT("0,0"));
+    int32 Count=0;
+    for (const FString& Cell : Cells)
+    {
+        FString X,Y;
+        if (!Cell.Split(TEXT(","),&X,&Y)) return false;
+        const FString Id=X+TEXT("_")+Y;
+        const bool Center=Id==TEXT("0_0");
+        const FString Folder=Root/TEXT("processed")/(Center ? FString(TEXT("alene-lane")) : TEXT("Tile_")+Id);
+        const FString Name=TEXT("ForestMask_")+Id;
+        const FString Ground=Assets+TEXT("GroundCover")+(Center ? FString() : TEXT("_")+Id);
+        auto* Mat=LoadObject<UMaterial>(nullptr,*Ground);
+        auto* Mulch=LoadObject<UTexture2D>(nullptr,TEXT("/Game/Utility/Mulch/T_Mulch_BaseColor"));
+        TArray<uint8> Pixels;
+        if (!Mat || !Mulch || !FFileHelper::LoadFileToArray(Pixels,*(Folder/TEXT("Woodland.mask"))) || Pixels.Num()!=2048*2048)
+        {
+            UE_LOG(LogTemp,Error,TEXT("Forest floor inputs missing for %s"),*Id);
+            return false;
+        }
+        auto* Mask=FPackageName::DoesPackageExist(Assets+Name) ? LoadObject<UTexture2D>(nullptr,*(Assets+Name)) : nullptr;
+        FExpressionInput* Input=&Mat->GetEditorOnlyData()->BaseColor;
+        if (!Input->Expression)
+            for (UMaterialExpression* Expr : Mat->GetExpressions())
+                if (auto* Converted=Cast<UMaterialExpressionSubstrateShadingModels>(Expr))
+                    Input=&Converted->BaseColor;
+        auto& Base=*Input;
+        if (!Base.Expression)
+        {
+            UE_LOG(LogTemp,Error,TEXT("No base color on %s, front %s"),*Ground,*GetNameSafe(Mat->GetEditorOnlyData()->FrontMaterial.Expression));
+            return false;
+        }
+        auto* Existing=Cast<UMaterialExpressionLinearInterpolate>(Base.Expression);
+        const bool Installed=Existing && Existing->Desc==TEXT("Woodland floor");
+        if (Verify)
+        {
+            if (!Installed || !Mask) return false;
+            auto* Sample=Cast<UMaterialExpressionTextureSample>(Existing->Alpha.Expression);
+            TArray64<uint8> Bytes;
+            if (!Sample || Sample->Texture!=Mask || !Mask->Source.GetMipData(Bytes,0) ||
+                Bytes.Num()!=Pixels.Num() || FMemory::Memcmp(Bytes.GetData(),Pixels.GetData(),Pixels.Num())) return false;
+        }
+        else
+        {
+            if (!Mask) Mask=NewSurfaceAsset<UTexture2D>(*Name,true);
+            Mask->Source.Init(2048,2048,1,1,TSF_G8,Pixels.GetData());
+            Mask->SRGB=false;
+            Mask->CompressionSettings=TC_Grayscale;
+            Mask->AddressX=Mask->AddressY=TA_Clamp;
+            Mask->PostEditChange();
+            if (!SaveSurfaceAsset(Mask,true)) { UE_LOG(LogTemp,Error,TEXT("Mask save failed %s"),*Id); return false; }
+            if (!Installed)
+            {
+                auto Node=[Mat]<class T>(int32 U,int32 V) {
+                    return CastChecked<T>(UMaterialEditingLibrary::CreateMaterialExpression(Mat,T::StaticClass(),U,V));
+                };
+                auto* Pos=Node.operator()<UMaterialExpressionWorldPosition>(-1600,1100);
+                auto* XY=Node.operator()<UMaterialExpressionComponentMask>(-1400,1100);
+                XY->R=XY->G=true; XY->B=XY->A=false; XY->Input.Connect(0,Pos);
+                auto* Scale=Node.operator()<UMaterialExpressionMultiply>(-1200,1100);
+                Scale->A.Connect(0,XY); Scale->ConstB=1.f/100850.f;
+                auto* Origin=Node.operator()<UMaterialExpressionConstant2Vector>(-1200,1300);
+                Origin->R=.5f-FCString::Atoi(*X)*(100800.f/100850.f);
+                Origin->G=.5f-FCString::Atoi(*Y)*(100800.f/100850.f);
+                auto* UV=Node.operator()<UMaterialExpressionAdd>(-1000,1100);
+                UV->A.Connect(0,Scale); UV->B.Connect(0,Origin);
+                auto* Weight=Node.operator()<UMaterialExpressionTextureSample>(-700,1100);
+                Weight->Texture=Mask; Weight->SamplerType=SAMPLERTYPE_LinearGrayscale;
+                Weight->Coordinates.Connect(0,UV);
+                auto* Repeat=Node.operator()<UMaterialExpressionMultiply>(-1200,800);
+                Repeat->A.Connect(0,XY); Repeat->ConstB=1.f/300.f;
+                auto* Leaves=Node.operator()<UMaterialExpressionTextureSample>(-950,800);
+                Leaves->Texture=Mulch; Leaves->Coordinates.Connect(0,Repeat);
+                auto* Blend=Node.operator()<UMaterialExpressionLinearInterpolate>(-300,800);
+                Blend->Desc=TEXT("Woodland floor");
+                Blend->A.Connect(Base.OutputIndex,Base.Expression);
+                Blend->B.Connect(0,Leaves); Blend->Alpha.Connect(1,Weight);
+                Base.Connect(0,Blend);
+                Mat->PostEditChange();
+                if (!SaveSurfaceAsset(Mat,true)) { UE_LOG(LogTemp,Error,TEXT("Material save failed %s"),*Id); return false; }
+            }
+        }
+        if (++Count%12==0) CollectGarbage(RF_NoFlags);
+    }
+    UE_LOG(LogTemp,Display,TEXT("Forest floors %s: %d"),Verify ? TEXT("verified") : TEXT("saved"),Cells.Num());
+    return true;
+}
+
 int32 UAleneTerrainCommandlet::Main(const FString& Params)
 {
+    if (FParse::Param(*Params,TEXT("ForestFloors"))) return ForestFloors(FParse::Param(*Params,TEXT("Verify"))) ? 0 : 25;
     constexpr int32 Side = 1009;
     constexpr int32 Center = Side / 2;
     const bool Roads = FParse::Param(*Params,TEXT("Roads"));

@@ -5,6 +5,8 @@
 #include "Engine/LevelStreamingDynamic.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
 #include "Misc/FileHelper.h"
+#include "Misc/CommandLine.h"
+#include "UnrealClient.h"
 #include "GameFramework/PlayerController.h"
 #include "Misc/PackageName.h"
 #include "Landscaping.h"
@@ -284,6 +286,45 @@ void AMapBoundary::UpdateMailboxes(const TArray<FVector>& Sources)
 
 void AMapBoundary::Tick(float Delta)
 {
+#if !UE_BUILD_SHIPPING
+    // Fixed-view regression captures for periodic foliage deformation.
+    static const bool CaptureWoods=FParse::Param(FCommandLine::Get(),TEXT("WoodlandCheck"));
+    if (CaptureWoods && GetWorld()->GetGameViewport())
+    {
+        static int32 Sample=0;
+        if (Sample<8 && GetWorld()->GetTimeSeconds()>=10.f+Sample*.73f)
+        {
+            const TCHAR* Mode=FParse::Param(FCommandLine::Get(),TEXT("CheckBeechWind")) ? TEXT("Wind") : TEXT("Still");
+            const FString File=FPaths::ScreenShotDir()/FString::Printf(TEXT("Woods%s%d.png"),Mode,Sample++);
+            FScreenshotRequest::RequestScreenshot(FPaths::ConvertRelativePathToFull(File),false,false);
+        }
+    }
+#endif
+#if WITH_EDITOR
+    // Diagnostic (-CheckGoTo=45_Main_St): send the local player there eight seconds in.
+    {
+        static bool bSent=false;
+        FString Where;
+        if (!bSent && GetWorld()->GetTimeSeconds()>8 && FParse::Value(FCommandLine::Get(),TEXT("CheckGoTo="),Where))
+            if (auto* PC=Cast<AGoffController>(GetWorld()->GetFirstPlayerController()))
+            {
+                bSent=true;
+                PC->TestGoTo(Where.Replace(TEXT("_"),TEXT(" ")));
+            }
+    }
+    // Diagnostic (-CheckHostCost): average frame time and connected players, logged every 5 s.
+    if (HasAuthority() && FParse::Param(FCommandLine::Get(),TEXT("CheckHostCost")))
+    {
+        static double Sum=0; static int32 Frames=0; static double Next=0;
+        Sum+=Delta; ++Frames;
+        if (GetWorld()->GetTimeSeconds()>=Next)
+        {
+            Next=GetWorld()->GetTimeSeconds()+5;
+            UE_LOG(LogTemp,Display,TEXT("HostCost avg %.2f ms (%.0f fps) players %d actors %d"),Sum/FMath::Max(Frames,1)*1000,Frames/FMath::Max(Sum,.001),GetWorld()->GetNumPlayerControllers(),GetWorld()->GetActorCount());
+            Sum=0; Frames=0;
+        }
+    }
+#endif
     if (!Streams.IsEmpty() && GetWorld()->GetTimeSeconds()>=NextStreamCheck)
     {
         NextStreamCheck=GetWorld()->GetTimeSeconds()+.2;
@@ -388,7 +429,12 @@ void AForest::ApplyTreeCollision()
 
 void AForest::RefreshDrawDistance()
 {
-    for (auto& Stand : Stands) Stand->SetCullDistances(0,GoffSettings::TreeDistance());
+    for (auto& Stand : Stands)
+    {
+        const int32 Limit = Stand->ComponentHasTag(TEXT("Brush")) ? 12000 :
+            Stand->ComponentHasTag(TEXT("Sapling")) ? 20000 : MAX_int32;
+        Stand->SetCullDistances(0,FMath::Min(Limit,GoffSettings::TreeDistance()));
+    }
 }
 
 void AForest::StreamTrees(FIntPoint Cell, bool Visible)
@@ -441,6 +487,65 @@ void AForest::StreamTrees(FIntPoint Cell, bool Visible)
         Stands.Add(Stand);
         TileStands.Add(Cell,Stand);
     }
+
+    AddWoodland(Cell);
+}
+
+void AForest::AddWoodland(FIntPoint Cell)
+{
+    if (GetNetMode()==NM_DedicatedServer || FParse::Param(FCommandLine::Get(),TEXT("NoWoodland"))) return;
+    const FVector Offset(Cell.X*AMapBoundary::TileSize,Cell.Y*AMapBoundary::TileSize,0);
+    struct FPlacement { float X,Y,Z,Height,Yaw,Species; };
+    TArray<uint8> Data;
+    const FString Extra=FPaths::ProjectContentDir()/TEXT("OpenGoffstown/LocalGIS/Trees")/FString::Printf(TEXT("Woodland_%d_%d.bin"),Cell.X,Cell.Y);
+    if (!FPaths::FileExists(Extra) || !FFileHelper::LoadFileToArray(Data,*Extra) || Data.Num()%sizeof(FPlacement)) return;
+    const TCHAR* Meshes[] = {
+        TEXT("/Game/EuropeanBeech/Geometry/SimpleWind/SM_EuropeanBeech_Forest_01"),
+        TEXT("/Game/EuropeanBeech/Geometry/SimpleWind/SM_EuropeanBeech_Sapling_01"),
+        TEXT("/Game/EuropeanBeech/Geometry/SimpleWind/SM_EuropeanBeech_Sapling_02"),
+        TEXT("/Game/GV_FreeShrubsPack/Meshes/Shrubs/Wind/Shrub_B/GV_Vol7_Shrub_B_full_type1")
+    };
+    TArray<FTransform> Plants[UE_ARRAY_COUNT(Meshes)];
+    for (int32 I=0; I<Data.Num(); I+=sizeof(FPlacement))
+    {
+        FPlacement Tree;
+        FMemory::Memcpy(&Tree,Data.GetData()+I,sizeof(Tree));
+        if (!(Tree.Species>=0 && Tree.Species<UE_ARRAY_COUNT(Meshes))) return;
+        Plants[int32(Tree.Species)].Emplace(FRotator(0,Tree.Yaw,0),Offset+FVector(Tree.X,Tree.Y,Tree.Z),FVector(Tree.Height));
+    }
+    for (int32 I=0; I<int32(UE_ARRAY_COUNT(Meshes)); ++I)
+    {
+        if (Plants[I].IsEmpty()) continue;
+        auto* Mesh=LoadObject<UStaticMesh>(nullptr,Meshes[I]);
+        if (!Mesh) continue;
+        const double Native=FMath::Max(1.,Mesh->GetBounds().BoxExtent.Z*2);
+        for (auto& Plant : Plants[I]) Plant.SetScale3D(Plant.GetScale3D()/Native);
+        auto* Stand=NewObject<UHierarchicalInstancedStaticMeshComponent>(this);
+        Stand->SetupAttachment(RootComponent);
+        Stand->SetStaticMesh(Mesh);
+        Stand->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Stand->SetCanEverAffectNavigation(false);
+        Stand->SetCastShadow(I==0);
+        // Beech SimpleWind can stretch an entire instanced tree around the shared pivot.
+        // Keep shrubs animated and leave LOD selection and instance scale alone.
+        if (I<3)
+        {
+#if !UE_BUILD_SHIPPING
+            if (!FParse::Param(FCommandLine::Get(),TEXT("CheckBeechWind")))
+#endif
+            {
+                Stand->SetEvaluateWorldPositionOffset(false);
+                Stand->SetEvaluateWorldPositionOffsetInRayTracing(false);
+            }
+        }
+        if (I>0) Stand->ComponentTags.Add(I==3 ? TEXT("Brush") : TEXT("Sapling"));
+        Stand->AddInstances(Plants[I],false,false,false);
+        Stand->RegisterComponent();
+        Stands.Add(Stand);
+        TileStands.Add(Cell,Stand);
+        UE_LOG(LogTemp,Display,TEXT("Woodland %s: %d instances, %d LODs"),*Mesh->GetName(),Plants[I].Num(),Mesh->GetNumLODs());
+    }
+    RefreshDrawDistance();
 }
 
 void AForest::BeginPlay()
@@ -480,6 +585,7 @@ void AForest::BeginPlay()
         const double Scale = Tree.Height/Native;
         Stands[Tree.Species]->AddInstance(FTransform(FRotator(0,Tree.Yaw,0),Ground.ImpactPoint - FVector(0,0,15),FVector(Scale)));
     }
+    if (GetWorld()->GetMapName().EndsWith(TEXT("AleneTown"))) AddWoodland(FIntPoint::ZeroValue);
     // The generated placeholder trees are now redundant. Their actors carry a tag
     // after the next map generation. Until then match editor labels in PIE.
     for (TActorIterator<AActor> It(GetWorld());It;++It)

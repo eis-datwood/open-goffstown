@@ -14,7 +14,8 @@ repository (it is git-ignored). It is included in packaged game builds under eac
 | Free Shrubs Pack (Ultra Realistic Wind) | Fab, by Greenleaf Vision | Fab Standard License | Ship only inside the built game, never as loose files |
 | temperate Vegetation: optimized Grass Library | Fab (Project Nature) | Fab Standard License | Ship only inside the built game, never as loose files |
 | DZ Sample Trees | Fab | Fab Standard License | Ship only inside the built game, never as loose files |
-| Forest Mulch (mulch bed texture) | Fab, Quixel Megascans | Fab Standard License | Ship only inside the built game, never as loose files |
+| European Beech and supporting MSPresets | Quixel Megascans via Fab | Fab Standard License | Ship only inside the built game, never as loose files |
+| Forest Mulch (mulch beds and woodland floor) | Fab, Quixel Megascans | Fab Standard License | Ship only inside the built game, never as loose files |
 | Japanese Mossy Stone Wall by Quixel Megascans (stone wall at 1 Tibbetts Hill Rd) | Fab | Fab Standard License | Ship only inside the built game, never as loose files; kept in the git-ignored Content/Utility/ |
 | Boxwood by Quixel Megascans (clipped hedge at 1 Tibbetts Hill Rd) | Fab | Fab Standard License | Ship only inside the built game, never as loose files; kept in the git-ignored Content/Utility/ |
 | Mulch (red) by Quixel Megascans (mulch bed at 1 Tibbetts Hill Rd) | Fab | Fab Standard License | Ship only inside the built game, never as loose files; kept in the git-ignored Content/Utility/ |

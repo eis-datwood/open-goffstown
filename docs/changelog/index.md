@@ -1,5 +1,13 @@
 # Open Goffstown changelog
 
+## January 2, 2027
+
+### Town-wide woodland and driving fixes (version 0.3.0)
+
+Mapped woods now have a mulch floor, dense roadside vegetation and sparser interior growth across the central map and all 122 streamed tiles. More than 1.5 million new trees, saplings and shrubs stream in groups. The new beeches stay steady in the wind, and shrubs still move. Launch with `-NoWoodland` to hide the extra plants while keeping the forest floor.
+
+The chase camera follows the car more closely on joined clients. Riders recover from missing outfit updates, and walking after exit no longer depends on the car's position. The flashlight switches off while seated.
+
 ## December 31, 2026
 
 ### Water and bridges (version 0.3.0)

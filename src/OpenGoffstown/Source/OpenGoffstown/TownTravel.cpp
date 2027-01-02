@@ -210,6 +210,15 @@ static FAutoConsoleCommandWithWorld TravelCheck(TEXT("GoffTestTravel"),
     if (auto* PC=Cast<AGoffController>(World->GetFirstPlayerController())) PC->CheckTravel();
 }));
 
+// Performance checks: send this machine's player to an address, for example GoffTestGoTo 45 Main St.
+static FAutoConsoleCommandWithWorldAndArgs GoToCheck(TEXT("GoffTestGoTo"),
+    TEXT("Send the local player to an address, as /tp does."),
+    FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args,UWorld* World)
+{
+    if (!World || !World->IsGameWorld() || Args.IsEmpty()) return;
+    if (auto* PC=Cast<AGoffController>(World->GetFirstPlayerController())) PC->TestGoTo(FString::Join(Args,TEXT(" ")));
+}));
+
 void AGoffController::CheckTravel(int32 Step)
 {
     const FString Commands[]={TEXT("/tp 1 ti"),TEXT("/tp MmS"),TEXT("/tp ")+PlayerState->GetPlayerName()+TEXT(" 62 alene")};

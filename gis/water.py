@@ -13,6 +13,7 @@ from scipy.spatial import cKDTree
 from scipy.interpolate import LinearNDInterpolator, NearestNDInterpolator
 import rasterio
 import shapely as s
+from shapely import affinity
 from affine import Affine
 from rasterio.features import rasterize
 from rasterio.windows import from_bounds
@@ -201,6 +202,44 @@ def carve(h, transform):
     if brooks:
         m = rasterize([(b, 1) for b in brooks], out_shape=shape, transform=t) == 1
         np.maximum(depth, np.where(m, .25, 0), out=depth)
+    # Keep the banks at the road: the lidar ground at each end of a bridge must stay as it is,
+    # or the road drops into the channel before the deck starts.
+    approaches = []
+    for _, b in near(135, bounds):
+        for part in s.get_parts(b):
+            if part.geom_type != "Polygon" or part.area < 30: continue
+            rect = np.array(part.minimum_rotated_rectangle.exterior.coords)[:4]
+            sides = np.diff(np.vstack((rect, rect[:1])), axis=0)
+            axis = sides[np.linalg.norm(sides, axis=1).argmax()]
+            axis = axis / np.linalg.norm(axis)
+            for sign in (-1, 1):
+                moved = affinity.translate(part, *(axis * sign * 8))
+                approaches.append(moved.difference(part))
+    approaches = [a for a in approaches if not a.is_empty]
+    if approaches:
+        m = rasterize([(a, 1) for a in approaches], out_shape=shape, transform=t) == 1
+        depth[m] = 0
+        flat[m] = np.inf
+    # The lidar ground drops into the channel right at each abutment, which tears the road.
+    # Level the last 3 m under the deck and the approach to the height of the ground just beyond.
+    hp = np.pad(h, PAD, mode="edge")
+    for _, b in near(135, bounds):
+        for part in s.get_parts(b):
+            if part.geom_type != "Polygon" or part.area < 30: continue
+            rect = np.array(part.minimum_rotated_rectangle.exterior.coords)[:4]
+            sides = np.diff(np.vstack((rect, rect[:1])), axis=0)
+            axis = sides[np.linalg.norm(sides, axis=1).argmax()]
+            axis = axis / np.linalg.norm(axis)
+            for sign in (-1, 1):
+                ring = affinity.translate(part, *(axis * sign * 8)).difference(part)
+                inner = part.difference(affinity.translate(part, *(-axis * sign * 3)))
+                beyond = affinity.translate(part, *(axis * sign * 8)).difference(affinity.translate(part, *(axis * sign * 4))).difference(part)
+                if beyond.is_empty: continue
+                ref = rasterize([(beyond, 1)], out_shape=shape, transform=t) == 1
+                zone = rasterize([(s.union_all([ring, inner]), 1)], out_shape=shape, transform=t) == 1
+                if ref.any() and zone.any():
+                    hp[zone] = np.median(hp[ref])
+    h = hp[PAD:PAD + rows, PAD:PAD + cols]
     if not depth.any(): return h, None
     inner = (slice(PAD, PAD + rows), slice(PAD, PAD + cols))
     depth, flat = depth[inner], flat[inner]
